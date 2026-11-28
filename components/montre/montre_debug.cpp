@@ -1,0 +1,647 @@
+/*
+ * Outil de contrôle par le câble USB (port USB-Serial/JTAG).
+ * Une commande par ligne (voir « aide ») :
+ *   etat              état de la montre (écran, batterie, heure…)
+ *   capture           image de l'écran (RLE + base64, lue par tools/capture.py)
+ *   style noir|lcd    style du cadran
+ *   page heure|applis cadran ou écran des applications
+ *   batterie          ouvre le détail de la batterie
+ *   eteindre|allumer  écran
+ *   garder 1|0        garder l'écran allumé (pour les essais)
+ *   aldo2 1|0         essai : couper l'alimentation de l'écran quand il est éteint
+ *   essai_ls <s>      essai : veille légère forcée pendant <s> secondes (coupe l'USB)
+ *   pmu               registres de l'AXP2101 (lecture seule)
+ *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
+ *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
+ *   ator mode -1|0|1  écran de départ, compagnon ou autre mode d'Ator
+ * Un autre composant peut ajouter ses commandes (debug_ajouter_commande).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "montre.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+
+#include "bsp/esp-bsp.h"
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "system_status.hpp"
+
+namespace montre {
+
+namespace {
+
+constexpr char TAG[] = "montre_debug";
+
+lv_display_t *s_display = nullptr;
+uint16_t *s_image = nullptr;          // copie de l'écran (RGB565), en PSRAM
+// 0 = rien ; 1 = demandée (écran invalidé) ; 2 = image en cours de copie ; 3 = finie.
+// La tâche LVGL dessine elle-même l'écran : on n'appelle pas lv_refr_now depuis
+// une autre tâche (l'attente de fin d'envoi à l'écran est faite pour la tâche LVGL).
+volatile int s_capture_etape = 0;
+
+void sur_rendu(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_REFR_START && s_capture_etape == 1) {
+        s_capture_etape = 2;
+    } else if (lv_event_get_code(e) == LV_EVENT_REFR_READY && s_capture_etape == 2) {
+        s_capture_etape = 3;
+    }
+}
+
+void sur_flush(lv_event_t *e)
+{
+    if (s_capture_etape != 2 || s_image == nullptr) {
+        return;
+    }
+    const lv_area_t *zone = static_cast<const lv_area_t *>(lv_event_get_param(e));
+    lv_draw_buf_t *buf = lv_display_get_buf_active(s_display);
+    if (zone == nullptr || buf == nullptr) {
+        return;
+    }
+    const int32_t largeur = lv_area_get_width(zone);
+    const uint32_t pas = buf->header.stride != 0 ? buf->header.stride : largeur * 2;
+    for (int32_t y = zone->y1; y <= zone->y2; ++y) {
+        if (y < 0 || y >= BSP_LCD_V_RES) {
+            continue;
+        }
+        const uint8_t *ligne = buf->data + (y - zone->y1) * pas;
+        for (int32_t x = zone->x1; x <= zone->x2; ++x) {
+            if (x < 0 || x >= BSP_LCD_H_RES) {
+                continue;
+            }
+            uint16_t px;
+            std::memcpy(&px, ligne + (x - zone->x1) * 2, 2);
+            s_image[y * BSP_LCD_H_RES + x] = px;
+        }
+    }
+}
+
+// Toucher virtuel (essais des gestes sans doigt) : de (x0, y0) à (x1, y1) en n lectures.
+lv_indev_t *s_doigt = nullptr;
+volatile int s_doigt_pas = -1;   // -1 = levé
+int s_doigt_n = 1;
+int32_t s_doigt_x0, s_doigt_y0, s_doigt_x1, s_doigt_y1;
+
+void lire_doigt(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    const int pas = s_doigt_pas;
+    if (pas < 0) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    const int n = s_doigt_n;
+    data->point.x = s_doigt_x0 + (s_doigt_x1 - s_doigt_x0) * pas / n;
+    data->point.y = s_doigt_y0 + (s_doigt_y1 - s_doigt_y0) * pas / n;
+    data->state = LV_INDEV_STATE_PRESSED;
+    if (pas >= n) {
+        s_doigt_pas = -2;          // dernière lecture appuyée, puis levé
+    } else {
+        s_doigt_pas = pas + 1;
+    }
+}
+
+void doigt(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int lectures)
+{
+    if (s_doigt == nullptr) {
+        printf("ERREUR toucher virtuel absent\n");
+        return;
+    }
+    s_doigt_x0 = x0;
+    s_doigt_y0 = y0;
+    s_doigt_x1 = x1;
+    s_doigt_y1 = y1;
+    s_doigt_n = lectures < 1 ? 1 : lectures;
+    s_doigt_pas = 0;
+    for (int i = 0; i < 400 && s_doigt_pas != -2; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    vTaskDelay(pdMS_TO_TICKS(60));
+    s_doigt_pas = -1;
+}
+
+// Position des icônes sur la 1re page des applications (vérifiée sur capture).
+constexpr int32_t ICONE_Y = 120;
+constexpr int32_t ICONE_CADRANS_X = 205;
+constexpr int32_t ICONE_ATOR_X = 340;
+constexpr int32_t ICONE_ATORSPEED_X = 70;     // 4e icône (2e rangée)
+constexpr int32_t ICONE_ATORSPEED_Y = 270;
+
+// Commandes ajoutées par d'autres composants.
+struct CommandeAjoutee {
+    const char *nom;
+    void (*f)(const char *arg);
+    const char *aide;
+};
+CommandeAjoutee s_ajoutees[4] = {};
+int s_nb_ajoutees = 0;
+esp_log_level_t s_niveau_avant_muet = ESP_LOG_INFO;
+bool s_muet = false;
+
+const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// Sortie base64 par lignes de 76 caractères.
+struct Sortie {
+    uint8_t reste[3];
+    int n = 0;
+    char ligne[80];
+    int col = 0;
+    size_t total = 0;
+
+    void octet(uint8_t o)
+    {
+        reste[n++] = o;
+        total++;
+        if (n == 3) {
+            bloc(3);
+        }
+    }
+    void bloc(int k)
+    {
+        const uint32_t v = (reste[0] << 16) | ((k > 1 ? reste[1] : 0) << 8) | (k > 2 ? reste[2] : 0);
+        ligne[col++] = B64[(v >> 18) & 63];
+        ligne[col++] = B64[(v >> 12) & 63];
+        ligne[col++] = k > 1 ? B64[(v >> 6) & 63] : '=';
+        ligne[col++] = k > 2 ? B64[v & 63] : '=';
+        n = 0;
+        if (col >= 76) {
+            vider();
+        }
+    }
+    void vider()
+    {
+        if (col > 0) {
+            ligne[col++] = '\n';
+            fwrite(ligne, 1, col, stdout);
+            col = 0;
+        }
+    }
+    void fin()
+    {
+        if (n > 0) {
+            bloc(n);
+        }
+        vider();
+    }
+};
+
+void capture()
+{
+    if (s_image == nullptr) {
+        s_image = static_cast<uint16_t *>(
+            heap_caps_malloc(BSP_LCD_H_RES * BSP_LCD_V_RES * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (s_image == nullptr) {
+            printf("ERREUR capture : mémoire\n");
+            return;
+        }
+    }
+    std::memset(s_image, 0, BSP_LCD_H_RES * BSP_LCD_V_RES * 2);
+    if (!veille_ecran_allume()) {
+        printf("ERREUR capture : écran éteint (commande « allumer »)\n");
+        return;
+    }
+    if (!bsp_display_lock(2000)) {
+        printf("ERREUR capture : LVGL occupé\n");
+        return;
+    }
+    s_capture_etape = 1;
+    lv_obj_invalidate(lv_display_get_screen_active(s_display));
+    bsp_display_unlock();
+    for (int i = 0; i < 300 && s_capture_etape != 3; ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    const bool finie = s_capture_etape == 3;
+    s_capture_etape = 0;
+    if (!finie) {
+        printf("ERREUR capture : l'écran n'a pas été redessiné\n");
+        return;
+    }
+
+    // RLE : (nombre sur 2 octets, pixel RGB565 sur 2 octets), petit-boutiste.
+    const int nb = BSP_LCD_H_RES * BSP_LCD_V_RES;
+    flockfile(stdout);
+    esp_log_level_t ancien = esp_log_level_get("*");
+    esp_log_level_set("*", ESP_LOG_NONE);
+    printf("\n=== CAPTURE %d %d RLE565 ===\n", BSP_LCD_H_RES, BSP_LCD_V_RES);
+    Sortie out;
+    int i = 0;
+    while (i < nb) {
+        const uint16_t px = s_image[i];
+        int n = 1;
+        while (i + n < nb && n < 65535 && s_image[i + n] == px) {
+            ++n;
+        }
+        out.octet(n & 0xFF);
+        out.octet(n >> 8);
+        out.octet(px & 0xFF);
+        out.octet(px >> 8);
+        i += n;
+    }
+    out.fin();
+    printf("=== FIN CAPTURE %u ===\n", static_cast<unsigned>(out.total));
+    fflush(stdout);
+    esp_log_level_set("*", ancien);
+    funlockfile(stdout);
+}
+
+void etat()
+{
+    brookesia::system_status::Snapshot s = {};
+    const bool ok = brookesia::system_status::get_snapshot(s);
+    const time_t maintenant = time(nullptr);
+    struct tm t = {};
+    localtime_r(&maintenant, &t);
+    char heure[32];
+    strftime(heure, sizeof(heure), "%Y-%m-%d %H:%M:%S", &t);
+    int page = -2;
+    bool lcd = false;
+    const char *nom_style = "?";
+    bool detail = false;
+    if (bsp_display_lock(500)) {
+        page = cadran_page_courante();
+        detail = cadran_detail_visible();
+        lcd = style() == Style::LCD;
+        nom_style = cadran_style_nom(style());
+        bsp_display_unlock();
+    }
+    printf("ETAT detail_batterie=%d\n", detail ? 1 : 0);
+    printf("ETAT ecran=%s cadran=%s style=%s extinction=%lus reveils=%lu\n",
+           veille_ecran_allume() ? "allume" : "eteint", page == 0 ? "heure" : (page == -1 ? "applis" : "?"),
+           nom_style, static_cast<unsigned long>(extinction_s()),
+           static_cast<unsigned long>(veille_reveils()));
+    printf("ETAT heure=%s source=%d (0 aucune, 1 RTC, 2 Internet, 3 USB)\n", heure, temps_source());
+    if (ok) {
+        printf("ETAT batterie valide=%d presente=%d pourcent=%d tension=%dmV usb=%d etat_charge=%u etat_alim=%u recharge_rapide=%d\n",
+               s.battery_valid, s.battery_present, s.battery_percent, s.battery_voltage_mv, s.vbus_present,
+               s.charger_status, static_cast<unsigned>(s.battery_power_state),
+               brookesia::system_status::fast_charge() ? 1 : 0);
+        printf("ETAT wifi actif=%d connecte=%d rssi=%d\n", s.wifi_enabled, s.wifi_connected, s.wifi_rssi);
+    } else {
+        printf("ETAT batterie indisponible\n");
+    }
+    printf("ETAT memoire interne=%u psram=%u\n",
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+}
+
+void pmu()
+{
+    // Lecture seule : rien n'est écrit dans le circuit d'alimentation.
+    static const uint8_t debuts[] = {0x00, 0x10, 0x18, 0x20, 0x60, 0x80, 0x90};
+    for (uint8_t d : debuts) {
+        uint8_t v[16] = {};
+        if (brookesia::system_status::read_pmu_registers(d, v, sizeof(v)) == ESP_OK) {
+            printf("PMU %02X:", d);
+            for (uint8_t x : v) {
+                printf(" %02X", x);
+            }
+            printf("\n");
+        } else {
+            printf("PMU %02X: lecture impossible\n", d);
+        }
+    }
+}
+
+void avec_lvgl(void (*f)())
+{
+    if (bsp_display_lock(1000)) {
+        f();
+        lv_display_trigger_activity(s_display);
+        bsp_display_unlock();
+    } else {
+        printf("ERREUR : LVGL occupé\n");
+    }
+}
+
+// Commandes d'AtorSpeed (simulation sans Bluetooth, réglages, essais).
+void atorspeed_commande(const char *arg)
+{
+    static const char *const ETATS[] = {"arret", "recherche", "connexion", "contact", "lecture", "perdu", "occupe"};
+    const auto debut = [&](const char *c) { return std::strncmp(arg, c, std::strlen(c)) == 0; };
+    char t[448];
+    if (std::strcmp(arg, "info") == 0) {
+        atorspeed_etat(t, sizeof(t));
+        printf("%s\n", t);
+        return;
+    }
+    static int sim_regime = -1, sim_etat = -1;
+    if (debut("regime ")) {
+        sim_regime = std::strcmp(arg + 7, "reel") == 0 ? -1 : std::atoi(arg + 7);
+        atorspeed_simuler(sim_regime, sim_etat);
+    } else if (debut("etat ")) {
+        sim_etat = -1;
+        for (int i = 0; i < 7; ++i) {
+            if (std::strcmp(arg + 5, ETATS[i]) == 0) {
+                sim_etat = i;
+            }
+        }
+        atorspeed_simuler(sim_regime, sim_etat);
+    } else if (std::strcmp(arg, "toucher") == 0) {
+        avec_lvgl([] { atorspeed_toucher(); });
+    } else if (debut("seuil ")) {
+        static int s;
+        s = std::atoi(arg + 6);
+        avec_lvgl([] { atorspeed_regler(s, -1); });
+    } else if (debut("max ")) {
+        static int m;
+        m = std::atoi(arg + 4);
+        avec_lvgl([] { atorspeed_regler(-1, m); });
+    } else if (std::strcmp(arg, "defaut") == 0) {
+        avec_lvgl([] { atorspeed_regler(-1, 5000); atorspeed_regler(3500, -1); });
+    } else if (debut("amplitude ")) {
+        atorspeed_amplitude(std::atoi(arg + 10));
+    } else if (std::strcmp(arg, "oublier") == 0) {
+        obd_oublier_module();
+    } else if (debut("filtre ")) {
+        obd_filtre(std::strcmp(arg + 7, "aucun") == 0 ? "" : arg + 7);
+    } else {
+        printf("ERREUR atorspeed : info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun\n");
+        return;
+    }
+    atorspeed_etat(t, sizeof(t));
+    printf("OK %s\n", t);
+}
+
+void executer(char *ligne)
+{
+    char *arg = std::strchr(ligne, ' ');
+    if (arg != nullptr) {
+        *arg++ = '\0';
+        while (*arg == ' ') {
+            ++arg;
+        }
+    }
+    const auto est = [&](const char *c) { return std::strcmp(ligne, c) == 0; };
+    const auto arg_est = [&](const char *c) { return arg != nullptr && std::strcmp(arg, c) == 0; };
+
+    for (int i = 0; i < s_nb_ajoutees; ++i) {
+        if (est(s_ajoutees[i].nom)) {
+            s_ajoutees[i].f(arg != nullptr ? arg : "");
+            fflush(stdout);
+            return;
+        }
+    }
+    if (est("aide")) {
+        for (int i = 0; i < s_nb_ajoutees; ++i) {
+            printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
+        }
+        printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, redemarrer\n");
+    } else if (est("etat")) {
+        etat();
+    } else if (est("capture")) {
+        capture();
+    } else if (est("style") && arg != nullptr) {
+        static Style voulu;
+        voulu = arg_est("lcd") ? Style::LCD : (arg_est("noir") ? Style::NOIR : static_cast<Style>(std::atoi(arg)));
+        avec_lvgl([] { definir_style(voulu); });
+        printf("OK style\n");
+    } else if (est("page") && (arg_est("heure") || arg_est("applis"))) {
+        if (arg_est("heure")) {
+            avec_lvgl([] { cadran_page(0); });
+        } else {
+            avec_lvgl([] { cadran_page(1); });
+        }
+        printf("OK page\n");
+    } else if (est("batterie")) {
+        avec_lvgl([] { cadran_afficher(); cadran_detail_batterie(); });
+        printf("OK batterie\n");
+    } else if (est("eteindre")) {
+        veille_eteindre();
+        printf("OK eteindre\n");
+    } else if (est("allumer")) {
+        veille_allumer();
+        printf("OK allumer\n");
+    } else if (est("garder") && arg != nullptr) {
+        veille_garder_allume(std::atoi(arg) != 0);
+        printf("OK garder %d\n", std::atoi(arg) != 0);
+    } else if (est("aldo2") && arg != nullptr) {
+        veille_couper_aldo2(std::atoi(arg) != 0);
+        printf("OK aldo2 %d\n", std::atoi(arg) != 0);
+    } else if (est("essai_ls") && arg != nullptr) {
+        const int s = std::atoi(arg);
+        if (s > 0 && s <= 600) {
+            printf("OK essai_ls %d (l'USB va se couper)\n", s);
+            fflush(stdout);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            veille_essai_legere(static_cast<uint32_t>(s));
+        } else {
+            printf("ERREUR essai_ls : 1 à 600 secondes\n");
+        }
+    } else if (est("pmu")) {
+        pmu();
+    } else if (est("toucher") && arg != nullptr) {
+        int x = 0, y = 0, ms = 80;
+        if (std::sscanf(arg, "%d %d %d", &x, &y, &ms) >= 2) {
+            veille_allumer();
+            doigt(x, y, x, y, ms / 30);
+            printf("OK toucher %d %d\n", x, y);
+        }
+    } else if (est("glisser") && arg != nullptr) {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        if (std::sscanf(arg, "%d %d %d %d", &x0, &y0, &x1, &y1) == 4) {
+            doigt(x0, y0, x1, y1, 10);
+            printf("OK glisser\n");
+        } else if (arg_est("gauche")) {
+            doigt(330, 250, 80, 250, 10);
+            printf("OK glisser gauche\n");
+        } else if (arg_est("droite")) {
+            doigt(80, 250, 330, 250, 10);
+            printf("OK glisser droite\n");
+        }
+    } else if (est("simuler_batterie") && arg != nullptr) {
+        static int pct;
+        pct = std::atoi(arg);
+        avec_lvgl([] { cadran_simuler_batterie(pct); });
+        printf("OK simuler_batterie %d\n", pct);
+    } else if (est("ator") && arg != nullptr) {
+        // ator ralenti|route|rouge|arret|hex <24 chiffres>|connecte|deconnecte|ecran <0-2>
+        static const uint8_t VECTEURS[4][12] = {
+            {0x01, 0x0F, 0x5C, 0x03, 0x00, 0x00, 0x4D, 0x03, 0xAC, 0x0D, 0x01, 0x00},
+            {0x01, 0x0F, 0x2E, 0x09, 0x69, 0x03, 0x89, 0x03, 0xAC, 0x0D, 0x02, 0x00},
+            {0x01, 0x0B, 0x88, 0x0E, 0x54, 0x04, 0x00, 0x00, 0xAC, 0x0D, 0xFF, 0xFF},
+            {0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0xC9, 0xFF, 0xA0, 0x0F, 0x07, 0x00},
+        };
+        static const char *const NOMS[4] = {"ralenti", "route", "rouge", "arret"};
+        bool fait = false;
+        for (int i = 0; i < 4; ++i) {
+            if (arg_est(NOMS[i])) {
+                ator_simuler_connexion(true);
+                ator_injecter(VECTEURS[i], 12);
+                fait = true;
+            }
+        }
+        if (std::strncmp(arg, "hex ", 4) == 0) {
+            uint8_t o[20];
+            size_t n = 0;
+            for (const char *p = arg + 4; *p && n < sizeof(o);) {
+                while (*p == ' ') ++p;
+                if (!p[0] || !p[1]) break;
+                char h[3] = {p[0], p[1], 0};
+                o[n++] = static_cast<uint8_t>(std::strtoul(h, nullptr, 16));
+                p += 2;
+            }
+            ator_simuler_connexion(true);
+            ator_injecter(o, n);
+            fait = true;
+        } else if (arg_est("connecte")) {
+            ator_simuler_connexion(true);
+            fait = true;
+        } else if (arg_est("deconnecte")) {
+            ator_simuler_connexion(false);
+            fait = true;
+        } else if (std::strncmp(arg, "ecran ", 6) == 0) {
+            static int e;
+            e = std::atoi(arg + 6);
+            avec_lvgl([] { ator_ecran(e); });
+            fait = true;
+        } else if (std::strncmp(arg, "mode ", 5) == 0) {
+            static int m;
+            m = std::atoi(arg + 5);
+            avec_lvgl([] { ator_choisir(m); });
+            printf("ATOR mode=%d\n", ator_mode_actif());
+            fait = true;
+        }
+        printf(fait ? "OK ator\n" : "ERREUR ator : ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n\n");
+    } else if (est("atorspeed") && arg != nullptr) {
+        atorspeed_commande(arg);
+    } else if (est("ouvrir") && (arg_est("ator") || arg_est("cadrans") || arg_est("atorspeed"))) {
+        // Toucher virtuel sur l'icône (page des applications)
+        avec_lvgl([] { cadran_page(1); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        if (arg_est("cadrans")) {
+            doigt(ICONE_CADRANS_X, ICONE_Y, ICONE_CADRANS_X, ICONE_Y, 3);
+        } else if (arg_est("atorspeed")) {
+            doigt(ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, 3);
+        } else {
+            doigt(ICONE_ATOR_X, ICONE_Y, ICONE_ATOR_X, ICONE_Y, 3);
+        }
+        printf("OK ouvrir\n");
+    } else if (est("heure") && arg != nullptr) {
+        const long long t = std::atoll(arg);
+        if (t > 1735689600LL) {
+            temps_definir(static_cast<time_t>(t));
+            printf("OK heure\n");
+        } else {
+            printf("ERREUR heure : secondes depuis 1970 attendues\n");
+        }
+    } else if (est("redemarrer")) {
+        printf("OK redemarrer\n");
+        fflush(stdout);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        esp_restart();
+    } else if (ligne[0] != '\0') {
+        printf("ERREUR commande inconnue : %s (aide)\n", ligne);
+    }
+    fflush(stdout);
+}
+
+void tache(void *arg)
+{
+    (void)arg;
+    char ligne[96];
+    int n = 0;
+    while (true) {
+        uint8_t c = 0;
+        const int lu = usb_serial_jtag_read_bytes(&c, 1, portMAX_DELAY);
+        if (lu <= 0) {
+            continue;
+        }
+        if (c == '\r' || c == '\n') {
+            ligne[n] = '\0';
+            if (n > 0) {
+                executer(ligne);
+            }
+            n = 0;
+        } else if (n < static_cast<int>(sizeof(ligne)) - 1) {
+            ligne[n++] = static_cast<char>(c);
+        }
+    }
+}
+
+} // namespace
+
+void debug_ajouter_commande(const char *nom, void (*f)(const char *arg), const char *aide)
+{
+    if (s_nb_ajoutees < static_cast<int>(sizeof(s_ajoutees) / sizeof(s_ajoutees[0])) && nom != nullptr && f != nullptr) {
+        s_ajoutees[s_nb_ajoutees++] = {nom, f, aide != nullptr ? aide : ""};
+    }
+}
+
+void debug_avec_lvgl(void (*f)())
+{
+    veille_allumer();
+    for (int i = 0; i < 20 && !veille_ecran_allume(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    avec_lvgl(f);
+}
+
+void debug_toucher(int32_t x, int32_t y)
+{
+    veille_allumer();
+    for (int i = 0; i < 20 && !veille_ecran_allume(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    doigt(x, y, x, y, 3);
+}
+
+void debug_journal_muet(bool muet)
+{
+    if (muet && !s_muet) {
+        s_niveau_avant_muet = esp_log_level_get("*");
+        esp_log_level_set("*", ESP_LOG_NONE);
+        s_muet = true;
+    } else if (!muet && s_muet) {
+        esp_log_level_set("*", s_niveau_avant_muet);
+        s_muet = false;
+    }
+}
+
+void debug_demarrer(lv_display_t *display)
+{
+    s_display = display;
+    if (!usb_serial_jtag_is_driver_installed()) {
+        usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+        cfg.rx_buffer_size = 512;
+        cfg.tx_buffer_size = 4096;
+        const esp_err_t err = usb_serial_jtag_driver_install(&cfg);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Pilote USB-Serial/JTAG : %s", esp_err_to_name(err));
+            return;
+        }
+    }
+    // printf et le journal passent maintenant par le pilote (sans mélange).
+    usb_serial_jtag_vfs_use_driver();
+
+    if (bsp_display_lock(1000)) {
+        lv_display_add_event_cb(display, sur_flush, LV_EVENT_FLUSH_START, nullptr);
+        s_doigt = lv_indev_create();
+        if (s_doigt != nullptr) {
+            lv_indev_set_type(s_doigt, LV_INDEV_TYPE_POINTER);
+            lv_indev_set_read_cb(s_doigt, lire_doigt);
+            lv_indev_set_display(s_doigt, display);
+            cadran_suivre_indev(s_doigt);
+        }
+        lv_display_add_event_cb(display, sur_rendu, LV_EVENT_REFR_START, nullptr);
+        lv_display_add_event_cb(display, sur_rendu, LV_EVENT_REFR_READY, nullptr);
+        bsp_display_unlock();
+    }
+    if (xTaskCreatePinnedToCore(tache, "montre_debug", 6144, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
+        ESP_LOGE(TAG, "Tâche de débogage non créée");
+        return;
+    }
+    ESP_LOGI(TAG, "Outil de contrôle USB prêt (commande « aide »)");
+}
+
+} // namespace montre

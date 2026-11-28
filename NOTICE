@@ -1,0 +1,21 @@
+AtorWatch
+Copyright 2026 Steve Colinet
+
+Ce projet part du programme d'origine de la montre Waveshare ESP32-S3-Touch-AMOLED-2.06
+(dossier examples/factory du dépôt https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06,
+commit 3de8684cc3b27a8b6aa920157ecf399287528181 du 16/11/2026).
+
+Copyright Waveshare et Espressif Systems (Shanghai) CO LTD, sous licence Apache 2.0 (fichier LICENSE).
+Les composants gardent leurs propres mentions de licence (fichiers LICENSE / license.txt
+dans components/ et patches/). README-waveshare.md et README-waveshare_ZH.md sont les notices
+d'origine de Waveshare.
+
+Polices DSEG7 et DSEG14 Classic (chiffres à 7 et 14 segments) : Copyright (c) 2020 keshikan,
+licence SIL Open Font License 1.1 (components/montre/fonts/DSEG-LICENSE.txt).
+Police Montserrat : licence SIL Open Font License 1.1 (components/montre/fonts/Montserrat-OFL.txt).
+
+Modifications de Steve Colinet (2026), sous licence Apache 2.0 : cadrans de la montre, heure Internet
+et horloge RTC, veille de l'écran et économies d'énergie, réglages en français, menu à quatre
+applications, application Cadrans, compagnon de l'application Ator, application AtorSpeed (compte-tours
+par un module OBD Bluetooth basse consommation), outils USB et faux module OBD du Mac.
+Les applications de démonstration Waveshare et l'assistant vocal Xiaozhi sont retirés de ce dépôt.

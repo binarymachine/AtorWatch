@@ -1,0 +1,327 @@
+# AtorWatch
+
+Programme pour la montre **Waveshare ESP32-S3-Touch-AMOLED-2.06** : sept cadrans, un menu simple en
+français, un compagnon de l'application **Ator** et **AtorSpeed**, un compte-tours qui lit le régime du
+moteur directement sur un module OBD Bluetooth.
+
+<p align="center">
+  <img src="photos/montre-sur-la-table.jpg" width="24%" alt="La montre sur la table, cadran Classique">
+  <img src="photos/montre-dans-la-main.jpg" width="24%" alt="La montre dans la main, cadran Grand numérique">
+  <img src="photos/compagnon-ator-de-biais.jpg" width="24%" alt="Le compagnon d'Ator : régime du moteur en rouge">
+  <img src="photos/atorspeed-et-modules-obd.jpg" width="24%" alt="AtorSpeed au milieu de modules OBD ELM327">
+</p>
+
+*Photos de la montre ; l'image de l'écran est une vraie capture de la montre, incrustée sur la photo.*
+
+## À quoi sert le projet
+
+- Donner à la montre un vrai cadran de montre, lisible et économe, au lieu de l'écran de démonstration d'origine.
+- Afficher au poignet ce que l'application Ator du téléphone envoie (régime, vitesse, température du moteur).
+- Avoir un compte-tours au poignet qui lit lui-même le module OBD de la voiture, avec une alerte « changez de rapport ».
+
+### Ator
+
+[Ator](https://steve-colinet.fr/projets/ator) est une application Android gratuite qui lit les informations
+d'une voiture par un module OBD et aide à repérer des pannes. Liens :
+[fiche du projet Ator](https://steve-colinet.fr/projets/ator) ·
+[page d'Ator sur steve-colinet.fr](https://steve-colinet.fr/ator) ·
+[Ator sur le Store du site](https://steve-colinet.fr/store/ator).
+AtorWatch est présenté sur [steve-colinet.fr/projets/atorwatch](https://steve-colinet.fr/projets/atorwatch).
+
+## Le matériel
+
+- **La montre** : Waveshare ESP32-S3-Touch-AMOLED-2.06 (écran AMOLED tactile 410 × 502, ESP32-S3,
+  PSRAM 8 Mo, flash 32 Mo, horloge RTC, circuit de charge AXP2101, boutons **BOOT** et **PWR**, port USB-C).
+  Le dossier d'origine du fabricant :
+  [github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06).
+- **La batterie, à ajouter** : la montre de ce projet marche pour l'instant sur le câble USB. Il faut une
+  batterie lithium-polymère 3,7 V à **2 fils**, branchée sur le connecteur « BAT » de la carte (vérifier le
+  connecteur et la polarité avant de brancher). La place libre dans le boîtier fait environ
+  **35 × 25 mm** (le haut-parleur prend le fond). **400 mAh conseillés.**
+- **Pour AtorSpeed** : un module OBD « ELM327 » en **Bluetooth basse consommation** (BLE). L'ESP32-S3 n'a pas
+  le Bluetooth classique : un module seulement Bluetooth classique ou Wi-Fi ne marche pas avec la montre.
+
+<p align="center">
+  <img src="photos/profil-boutons.jpg" width="30%" alt="Profil de la montre : boutons BOOT et PWR, port USB">
+  <img src="photos/interieur-place-batterie.jpg" width="30%" alt="La montre ouverte : la carte et le boîtier">
+  <img src="photos/interieur-avec-regle.jpg" width="30%" alt="La place libre pour la batterie, avec une règle">
+</p>
+
+## Les applications
+
+Le menu des applications n'a que quatre icônes : **Settings** (réglages), **Cadrans**, **Ator** et **AtorSpeed**.
+
+<p align="center"><img src="captures/menu.png" width="200" alt="Menu à quatre icônes"></p>
+
+### Cadrans
+
+Sept cadrans, choisis dans l'application **Cadrans** (glisser à gauche ou à droite pour les voir, toucher
+pour choisir ; le choix est gardé après un redémarrage) :
+
+| Noir | LCD gris-vert | Classique | Sport |
+|:---:|:---:|:---:|:---:|
+| <img src="captures/cadrans/1-noir.png" width="160"> | <img src="captures/cadrans/2-lcd-gris-vert.png" width="160"> | <img src="captures/cadrans/3-classique.png" width="160"> | <img src="captures/cadrans/4-sport.png" width="160"> |
+| **Minimal** | **Mixte** | **Grand numérique** | **Classique, en cadran principal** |
+| <img src="captures/cadrans/5-minimal.png" width="160"> | <img src="captures/cadrans/6-mixte.png" width="160"> | <img src="captures/cadrans/7-grand-numerique.png" width="160"> | <img src="captures/cadrans/classique-principal.png" width="160"> |
+
+1. **Noir** (par défaut, le plus économe sur un écran AMOLED) et 2. **LCD gris-vert** : chiffres à segments,
+   seulement les segments allumés.
+3. **Classique** : 60 index, aiguilles blanches, trotteuse orange, jour en haut, date à 3 h.
+4. **Sport** : fond bleu nuit, trotteuse rouge, compteur de batterie (toucher le compteur ouvre le détail).
+5. **Minimal** : quatre traits, deux aiguilles fines.
+6. **Mixte** : aiguilles et heure en chiffres à segments dans une fenêtre en bas.
+7. **Grand numérique** : heures blanches, minutes orange, en très grands chiffres.
+
+Sur le cadran :
+
+- le pourcentage de la batterie n'apparaît, en tout petit, que si une batterie est branchée et descend sous 20 % ;
+- **toucher le bas au centre** ouvre le détail de la batterie (pourcentage, tension, en charge ou non) ;
+- **BOOT**, glisser vers la gauche ou un appui long ouvre le menu des applications ; **BOOT** ramène toujours au cadran.
+
+**Heure** : fuseau de Paris (heure d'été et d'hiver automatiques). Au démarrage, l'heure est relue dans
+l'horloge RTC de la montre ; dès que le Wi-Fi est connecté (Settings › WLAN), elle est remise à l'heure par
+Internet (`pool.ntp.org`). Sans Wi-Fi, l'outil USB met la montre à l'heure de l'ordinateur.
+
+**Économies de batterie** : l'écran s'éteint après le délai réglé (10 secondes par défaut) ou par **PWR** ;
+il se rallume par **PWR**, **BOOT** ou un toucher, toujours sur le cadran. Écran éteint et sur batterie
+seulement, le processeur passe en veille légère. Le circuit audio reste fermé tant qu'aucune application ne
+joue de son.
+
+**Réglages ajoutés** (en français) :
+
+- Settings › Display › **Montre** : **Extinction de l'écran** (5 s, 10 s, 15 s, 30 s, 1 min, 5 min, Jamais) ;
+- Settings › Power & Network › Battery : **Tension** de la batterie et **Recharge rapide** (400 mA au lieu de
+  200 mA). **La recharge rapide ne convient qu'à une batterie d'au moins 400 mAh** ; sinon, laisser 200 mA.
+
+### Compagnon d'Ator
+
+L'application **Ator** de la montre affiche ce que l'application Ator du téléphone lui envoie en Bluetooth :
+trois écrans, **régime** (en rouge au-dessus du seuil choisi dans Ator), **vitesse** et **température** du
+moteur. Glisser à gauche ou à droite pour changer d'écran ; « - » veut dire « valeur inconnue ».
+
+| Régime | Au-dessus du seuil | Vitesse | Température | Pas de téléphone | Téléphone sans mesure |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| <img src="captures/ator/1-regime.png" width="120"> | <img src="captures/ator/regime-zone-rouge.png" width="120"> | <img src="captures/ator/2-vitesse.png" width="120"> | <img src="captures/ator/3-temperature.png" width="120"> | <img src="captures/ator/non-connecte.png" width="120"> | <img src="captures/ator/en-attente.png" width="120"> |
+
+- Le Bluetooth de la montre ne tourne que pendant que cet écran est ouvert, et l'écran reste allumé tout ce temps.
+- « Ator non connecté » : aucun téléphone ; « En attente d'Ator » : téléphone connecté, mais aucune mesure depuis 3 s.
+- **BOOT** (ou **PWR**) ramène au cadran et coupe le Bluetooth.
+
+### AtorSpeed : compte-tours
+
+**AtorSpeed** ne fait qu'une chose : afficher le **régime du moteur**, le plus vite possible, en lisant
+lui-même un module OBD Bluetooth basse consommation : le téléphone n'est pas nécessaire.
+
+| Recherche | Lecture | Seuil à 5000 | Alerte | Module perdu | Échelle à 7000 | Échelle à 9000 | Contact coupé |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| <img src="captures/atorspeed/1-recherche.png" width="95"> | <img src="captures/atorspeed/2-lecture.png" width="95"> | <img src="captures/atorspeed/3-seuil-5000.png" width="95"> | <img src="captures/atorspeed/5-alerte.png" width="95"> | <img src="captures/atorspeed/6-module-perdu.png" width="95"> | <img src="captures/atorspeed/7-max-7000.png" width="95"> | <img src="captures/atorspeed/8-max-9000.png" width="95"> | <img src="captures/atorspeed/9-contact-coupe.png" width="95"> |
+
+- **Connexion toute seule** : à l'ouverture, la montre cherche un module « ELM327 » en Bluetooth basse
+  consommation (clones courants : services FFF0, FFE0 ou 18F0), se connecte au plus proche et le retient
+  pour la fois suivante. Le Bluetooth ne tourne que pendant qu'AtorSpeed est ouverte.
+- **Seulement des commandes ELM327 publiques** : `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`, `ATAT2`
+  (ou `ATAT1`), `ATDPN`, puis `01 0C` (régime moteur, norme SAE J1979) en boucle. Une requête à la fois.
+  Aucune autre demande n'est faite à la voiture.
+- **Compte-tours** : graduations tous les 250 tr/min, aiguille orange, régime en chiffres au centre.
+  Maximum 5000 tr/min au départ ; un régime plus haut fait passer l'échelle à 7000, puis 9000 tr/min
+  (gardé après un redémarrage).
+- **Zone rouge** à partir du seuil (3500 tr/min au départ). **Chaque toucher de l'écran** monte le seuil de
+  250 tr/min ; au-delà du maximum, il revient à 2000 tr/min. Le seuil est gardé.
+- **Alerte « changez de rapport »** : au-dessus du seuil, l'écran entier clignote en rouge 5 fois par seconde,
+  avec un bip court à chaque éclat.
+- Messages : « Recherche du module… », « Connexion… », « Contact coupé ? », « Module perdu, nouvelle
+  recherche… », « Module occupé ? Fermez Ator sur le téléphone » (un module ne sert qu'à un appareil à la fois).
+- **BOOT** ramène au cadran (Bluetooth et son coupés).
+
+Mesuré avec le faux module du Mac (voir plus bas) : **3,4 lectures par seconde** quand le module répond en
+250 ms (comme une voiture ancienne en ligne K) et **12,5 par seconde** quand il répond en 50 ms (CAN).
+
+## Compiler et installer (pas à pas)
+
+Tout est gratuit, sans compte. Testé sur macOS ; sous Linux, seuls le nom du port et les outils en Swift
+changent (voir plus bas).
+
+### 1. Installer ESP-IDF v5.5.5
+
+Le projet est compilé avec **ESP-IDF v5.5.5** exactement (la version du programme d'origine de Waveshare).
+
+```sh
+mkdir -p ~/esp && cd ~/esp
+git clone -b v5.5.5 --recursive --depth 1 --shallow-submodules \
+  https://github.com/espressif/esp-idf.git esp-idf-v5.5.5
+cd esp-idf-v5.5.5
+./install.sh esp32s3
+# si cmake ou ninja manquent sur la machine :
+. ./export.sh && python3 tools/idf_tools.py install cmake ninja
+```
+
+Les outils du dépôt (`tools/idf.sh`, `tools/montre.sh`) cherchent ESP-IDF dans `$IDF_PATH`, sinon dans
+`~/esp/esp-idf-v5.5.5`.
+
+### 2. Récupérer le dépôt et compiler
+
+```sh
+git clone https://github.com/binarymachine/AtorWatch.git
+cd AtorWatch
+. ~/esp/esp-idf-v5.5.5/export.sh
+idf.py set-target esp32s3      # la première fois : crée sdkconfig à partir de sdkconfig.defaults
+idf.py build                   # ou : sh tools/idf.sh build
+```
+
+La première compilation télécharge les composants déclarés dans les fichiers `idf_component.yml`
+(registre d'Espressif, Internet nécessaire) dans `managed_components/` et écrit `dependencies.lock` ;
+ces fichiers, comme `build/` et `sdkconfig`, sont créés sur place et ne sont pas dans le dépôt. Compter quelques minutes.
+À la fin : `Project build complete`, et le programme
+`build/esp32-s3-touch-amoled-2-06-brookesia.bin` (environ 3,6 Mo, pour une partition de 8 Mo).
+
+Versions des composants avec lesquelles la compilation a été vérifiée : LVGL 9.5.0, esp_lvgl_port 2.9.2,
+esp_lcd_sh8601 2.0.0, esp_lcd_touch_ft5x06 1.1.1, pcf85063a 2.1.0, xpowerslib 0.3.3, esp_codec_dev 1.5.11,
+esp-audio-player 1.1.0, cJSON 1.7.19~2, esp-boost 0.6.0. Le composant de la carte
+(`waveshare/esp32_s3_touch_amoled_2_06`) est fourni, modifié, dans `components/`.
+
+### 3. Brancher la montre et trouver le port
+
+```sh
+ls /dev/cu.usbmodem*     # macOS (exemple : /dev/cu.usbmodem14201)
+ls /dev/ttyACM*          # Linux (exemple : /dev/ttyACM0)
+```
+
+Si la montre ne répond pas (aucun port, ou l'installation échoue) : **maintenir BOOT**, appuyer brièvement
+sur **PWR** (ou rebrancher le câble), **relâcher BOOT** : elle passe en mode téléchargement.
+Un seul programme à la fois sur le port (fermer le moniteur avant d'installer).
+
+### 4. Garder une copie de la montre (conseillé, avant la première installation)
+
+```sh
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem14201 read_flash 0 0x2000000 sauvegarde-montre-32Mo.bin
+```
+
+Cette copie contient les réglages de la montre, dont le Wi-Fi : ne pas la partager.
+
+### 5. Installer
+
+```sh
+idf.py -p /dev/cu.usbmodem14201 flash        # installation complète
+idf.py -p /dev/cu.usbmodem14201 app-flash    # seulement le programme (plus rapide)
+idf.py -p /dev/cu.usbmodem14201 monitor      # journal de la montre (Ctrl+] pour quitter)
+```
+
+- **`flash`** écrit le chargeur de démarrage, la table des partitions, le programme (à `0x200000`) et la
+  partition `storage` (à `0xA00000`). Les réglages gardés dans la montre (NVS : Wi-Fi, cadran choisi…) ne
+  sont pas effacés.
+- **`app-flash`** n'écrit que le programme. La table des partitions est celle d'origine de Waveshare
+  (`partitions.csv`, inchangée) : `app-flash` suffit dès que la montre a déjà un programme de ce type.
+- Après l'installation, la montre redémarre toute seule sur le cadran (Noir par défaut).
+
+### 6. Revenir au programme d'origine de Waveshare
+
+Avec sa propre copie (étape 4) :
+
+```sh
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem14201 write_flash 0x0 sauvegarde-montre-32Mo.bin
+```
+
+Sans copie : prendre l'image d'usine dans le dossier
+[`firmware/`](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.06/tree/main/firmware) du dépôt
+Waveshare (`ESP32-S3-Touch-AMOLED-2.06_FactoryOnly_20261016.bin` au moment de l'écriture), puis :
+
+```sh
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem14201 erase_flash     # efface tout, réglages compris
+esptool.py --chip esp32s3 -p /dev/cu.usbmodem14201 write_flash 0x0 ESP32-S3-Touch-AMOLED-2.06_FactoryOnly_20261016.bin
+```
+
+## Outils USB
+
+Le journal et une petite console passent par le port USB de la montre. `tools/montre.sh` lance
+`tools/montre.py` avec le Python d'ESP-IDF (pyserial est déjà installé). Le port est trouvé tout seul
+(`/dev/cu.usbmodem*`, puis `/dev/ttyACM*`) ; `MONTRE_PORT=/dev/…` le force.
+
+```sh
+sh tools/montre.sh etat                       # écran, batterie, tension, USB, heure, mémoire
+sh tools/montre.sh mettre_a_l_heure           # heure de l'ordinateur -> montre (et son horloge RTC)
+sh tools/montre.sh capture captures/x.png     # image de l'écran (PNG)
+sh tools/montre.sh "style 2"                  # cadran : 0 Noir … 6 Grand numérique
+sh tools/montre.sh "page applis"              # ou "page heure"
+sh tools/montre.sh batterie                   # ouvre le détail de la batterie
+sh tools/montre.sh eteindre                   # ou allumer ; "garder 1" garde l'écran allumé
+sh tools/montre.sh pmu                        # registres du circuit d'alimentation (lecture seule)
+sh tools/montre.sh journal 20                 # lit le journal pendant 20 s
+sh tools/montre.sh demarrage 30               # redémarre la montre et lit le journal 30 s
+sh tools/montre.sh "glisser gauche"           # doigt virtuel (aussi : glisser droite, "toucher x y")
+sh tools/montre.sh suite "ouvrir atorspeed" pause=2 capture=x.png "page heure"   # plusieurs commandes
+sh tools/montre.sh aide                       # liste des commandes
+```
+
+Autres commandes : `simuler_batterie <0-100>|-1`, `ouvrir cadrans|ator|atorspeed`, `redemarrer` ;
+pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator connecte|deconnecte`,
+`ator ecran 0|1|2` ; pour AtorSpeed : `atorspeed info` (lectures par seconde, seuil, maximum, bips),
+`atorspeed regime <n>|reel` (régime simulé), `atorspeed toucher`, `atorspeed seuil <n>`, `atorspeed max <n>`,
+`atorspeed defaut` (3500 / 5000), `atorspeed amplitude <0-9000>` (volume du bip, non gardé),
+`atorspeed oublier` (oublie le module retenu).
+
+Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
+`atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
+`atorspeed amplitude`.
+
+### Faux module OBD du Mac
+
+`tools/faux_obd_ble.swift` fait du Mac un faux module « ELM327 » en Bluetooth basse consommation, pour
+essayer AtorSpeed sans voiture (macOS seulement : CoreBluetooth ; aucune installation, le compilateur Swift
+des outils de ligne de commande d'Apple suffit).
+
+```sh
+swiftc -O tools/faux_obd_ble.swift -o /tmp/faux_obd_ble
+/tmp/faux_obd_ble --allure k          # réponse en 250 ms, comme une voiture ancienne en ligne K
+/tmp/faux_obd_ble --allure can        # réponse en 50 ms (CAN 500 kbit/s)
+# autres choix : --pointe 6200, --fixe 3000, --contact-coupe, --muet, --refus ATAT2,010C1, --duree 600
+```
+
+Il ne donne que des valeurs inventées (voiture fictive, VIN de test « TESTATR… »). Le Mac doit avoir
+le droit d'utiliser le Bluetooth (Réglages Système › Confidentialité › Bluetooth, pour le Terminal).
+
+`tools/essai_ble.swift` joue le rôle du téléphone pour le compagnon : il se connecte à la montre (écran
+Ator ouvert), envoie quelques mesures d'exemple, puis se déconnecte.
+
+### Autres outils
+
+- `tools/dseg_vers_lvgl.py` : convertit une police TTF en police C pour LVGL 9 (il faut Pillow).
+- `tools/png_vers_lvgl.py` : convertit une image PNG en image C pour LVGL (icônes du menu).
+
+## Où est quoi
+
+- `main/main.cpp` : démarrage, installation des quatre applications, cadran, veille, outil USB.
+- `components/montre/` : cadrans (`montre_cadran.cpp`, `montre_faces.cpp`), heure (`montre_temps.cpp`),
+  veille (`montre_veille.cpp`), application Cadrans (`montre_applis.cpp`), compagnon d'Ator
+  (`montre_ator.cpp`, `montre_ble.cpp`), AtorSpeed (`montre_atorspeed.cpp`, `montre_obd.cpp`), outil USB
+  (`montre_debug.cpp`), polices (`fonts/`) et icônes (`images/`).
+- `components/system_status/` : batterie, tension, USB, recharge 200 / 400 mA.
+- `components/Settings/` : réglages (pages Display et Power).
+- `components/waveshare__esp32_s3_touch_amoled_2_06/` : composant de la carte, avec la veille de l'écran.
+- `components/brookesia_core/` : lanceur d'applications ESP-Brookesia d'Espressif.
+- `CMakeLists.txt` : nom du projet et composants laissés de côté.
+- `sdkconfig.defaults` : réglages d'ESP-IDF (console USB, économies d'énergie, Bluetooth NimBLE).
+- `captures/` : captures de l'écran ; `photos/` : photos de la montre.
+
+**Ajouter un cadran** : une valeur dans `montre::Style` (`components/montre/include/montre.hpp`), une ligne
+dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` dans `montre_faces.cpp`.
+
+## Limites connues
+
+- **Pas encore de batterie** dans la montre de ce projet : la veille légère sur batterie et la durée de la
+  batterie n'ont pas été mesurées.
+- **AtorSpeed** a été essayé avec le faux module du Mac, pas encore dans une voiture. Il ne marche qu'avec un
+  module en Bluetooth basse consommation, et pas en même temps qu'un téléphone connecté au même module.
+- **Compagnon d'Ator** : pas de code d'association. Pendant que l'écran Ator est ouvert, un autre téléphone à
+  portée pourrait se connecter avant le vôtre.
+- Le fuseau horaire est celui de Paris, écrit dans le programme (`montre_temps.cpp`).
+- Les réglages d'origine de Waveshare restent en anglais ; seuls les réglages ajoutés sont en français.
+- Le doigt virtuel de l'outil USB ne fait pas défiler les pages du menu (le lanceur lit ses gestes sur l'écran
+  tactile réel).
+- Les applications de démonstration de Waveshare (lecteur de musique, galerie, assistant vocal…) ne sont pas
+  dans ce dépôt.
+
+## Licence
+
+Apache 2.0 (fichier [`LICENSE`](LICENSE)). Le projet part du programme d'origine de Waveshare
+(`examples/factory`, Apache 2.0) : voir [`NOTICE`](NOTICE) pour l'origine, les mentions de Waveshare et
+d'Espressif, et les licences des polices DSEG et Montserrat (SIL Open Font License 1.1).
