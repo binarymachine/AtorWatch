@@ -1,11 +1,4 @@
 set(MAIN_REQUIRES bsp_extra Settings chat_history storage_service system_status montre)
-# Composant optionnel (absent de ce dépôt) : s'il est ajouté dans components/, il ajoute un mode
-# à l'application Ator. Sans lui, Ator s'ouvre directement sur le compagnon.
-set(AVEC_ATOR_AUTONOME OFF)
-if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../components/ator_autonome/CMakeLists.txt")
-    list(APPEND MAIN_REQUIRES ator_autonome)
-    set(AVEC_ATOR_AUTONOME ON)
-endif()
 
 idf_component_register(
     SRCS "main.cpp"
@@ -14,9 +7,6 @@ idf_component_register(
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)
-if(AVEC_ATOR_AUTONOME)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE MONTRE_ATOR_AUTONOME=1)
-endif()
 
 # LVGL 9.5 emits attributes that GCC 14 diagnoses more strictly than earlier
 # toolchains. Apply the existing example's compatibility setting to LVGL only.

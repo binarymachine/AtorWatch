@@ -13,6 +13,13 @@ moteur directement sur un module OBD Bluetooth.
 
 *Photos de la montre ; l'image de l'écran est une vraie capture de la montre, incrustée sur la photo.*
 
+## Installer sans compiler
+
+Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
+(Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Ces fichiers n'ont pas encore été essayés sur une
+montre après compilation.
+
 ## À quoi sert le projet
 
 - Donner à la montre un vrai cadran de montre, lisible et économe, au lieu de l'écran de démonstration d'origine.

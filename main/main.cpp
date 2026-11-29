@@ -21,9 +21,6 @@
 #include "Settings.hpp"
 #include "bsp_board_extra.h"
 #include "montre.hpp"
-#if MONTRE_ATOR_AUTONOME
-#include "ator_autonome.hpp"
-#endif
 #include "chat_history.h"
 #include "storage_service.h"
 #include "system_status.hpp"
@@ -337,10 +334,6 @@ extern "C" void app_main(void)
         install_app(phone, montre::appli_ator(), "Ator"),
         "Install Ator failed"
     );
-#if MONTRE_ATOR_AUTONOME
-    // Composant optionnel : s'il est présent dans components/, il ajoute un mode à Ator.
-    ator_autonome::installer();
-#endif
     // AtorSpeed (compte-tours par un module OBD Bluetooth), même icône qu'Ator.
     ESP_UTILS_CHECK_FALSE_EXIT(
         install_app(phone, montre::appli_atorspeed(), "AtorSpeed"),
