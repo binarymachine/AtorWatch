@@ -316,8 +316,9 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 
 - **Pas encore de batterie** dans la montre de ce projet : la veille légère sur batterie et la durée de la
   batterie n'ont pas été mesurées.
-- **AtorSpeed** a été essayé avec le faux module du Mac, pas encore dans une voiture. Il ne marche qu'avec un
-  module en Bluetooth basse consommation, et pas en même temps qu'un téléphone connecté au même module.
+- **AtorSpeed** a été essayé sur route : un trajet de 60 km dans un Renault Scénic de 2013, avec un module OBD
+  Bluetooth. Il ne marche qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un
+  téléphone connecté au même module.
 - **Compagnon d'Ator** : pas de code d'association. Pendant que l'écran Ator est ouvert, un autre téléphone à
   portée pourrait se connecter avant le vôtre.
 - Le fuseau horaire est celui de Paris, écrit dans le programme (`montre_temps.cpp`).
