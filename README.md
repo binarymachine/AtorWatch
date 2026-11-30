@@ -28,8 +28,8 @@ montre après compilation.
 
 ### Ator
 
-[Ator](https://steve-colinet.fr/projets/ator) est une application Android gratuite qui lit les informations
-d'une voiture par un module OBD et aide à repérer des pannes. Liens :
+[Ator](https://steve-colinet.fr/projets/ator) est une application Android qui lit les informations d'une
+voiture par un module OBD et aide à repérer des pannes. Liens :
 [fiche du projet Ator](https://steve-colinet.fr/projets/ator) ·
 [page d'Ator sur steve-colinet.fr](https://steve-colinet.fr/ator) ·
 [Ator sur le Store du site](https://steve-colinet.fr/store/ator).
