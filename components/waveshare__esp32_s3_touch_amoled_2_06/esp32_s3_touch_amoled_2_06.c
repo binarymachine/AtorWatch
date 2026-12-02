@@ -983,6 +983,20 @@ esp_err_t bsp_alim_ecran_remettre(void)
         ESP_LOGI(TAG, "ALDO2 (alimentation de l'écran) remise : %s", esp_err_to_name(ret));
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+    /* Sorties inutilisées (ALDO3 à DLDO2, coupées écran éteint) rallumées comme au démarrage
+     * de l'AXP2101 : un redémarrage de l'ESP32 (installation, plantage) ne remet pas l'AXP2101 à zéro. */
+    uint8_t r91 = 0;
+    reg = 0x90;
+    if (ret == ESP_OK && i2c_master_transmit_receive(dev, &reg, 1, &val, 1, 100) == ESP_OK && (val & 0xFC) != 0xFC) {
+        const uint8_t w[2] = {0x90, (uint8_t)(val | 0xFC)};
+        ret = i2c_master_transmit(dev, w, 2, 100);
+        ESP_LOGI(TAG, "Sorties inutilisées de l'AXP2101 rallumées (90h %02X -> %02X) : %s", val, w[1], esp_err_to_name(ret));
+    }
+    reg = 0x91;
+    if (ret == ESP_OK && i2c_master_transmit_receive(dev, &reg, 1, &r91, 1, 100) == ESP_OK && (r91 & 0x01) == 0) {
+        const uint8_t w[2] = {0x91, (uint8_t)(r91 | 0x01)};
+        ret = i2c_master_transmit(dev, w, 2, 100);
+    }
     i2c_master_bus_rm_device(dev);
     return ret;
 }
@@ -992,4 +1006,106 @@ esp_err_t bsp_touch_hiberner(void)
     ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_STATE, TAG, "Touch not initialized");
     /* FT3168 : registre ID_G_PMODE (0xA5) = 0x03, hibernation. */
     return esp_lcd_panel_io_tx_param(tp->io, 0xA5, (uint8_t[]){0x03}, 1);
+}
+
+/**************************************************************************************************
+ *
+ * Relecture (seule) des registres de sommeil des puces de la carte
+ *
+ **************************************************************************************************/
+static int bsp_lire_codec(const audio_codec_ctrl_if_t *ctrl, uint8_t reg)
+{
+    uint8_t v = 0;
+    if (ctrl == NULL || ctrl->read_reg == NULL) {
+        return -1;
+    }
+    return ctrl->read_reg(ctrl, reg, 1, &v, 1) == 0 ? v : -1;
+}
+
+static int bsp_lire_i2c(uint8_t adresse, uint8_t reg)
+{
+    i2c_master_dev_handle_t dev = NULL;
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = adresse,
+        .scl_speed_hz = 100000,
+    };
+    if (i2c_handle == NULL || i2c_master_bus_add_device(i2c_handle, &cfg, &dev) != ESP_OK) {
+        return -1;
+    }
+    uint8_t v = 0;
+    const esp_err_t ret = i2c_master_transmit_receive(dev, &reg, 1, &v, 1, 100);
+    i2c_master_bus_rm_device(dev);
+    return ret == ESP_OK ? v : -1;
+}
+
+int bsp_touch_lire_registre(uint8_t reg)
+{
+    if (tp == NULL) {
+        return -1;
+    }
+    uint8_t v = 0;
+    for (int essai = 0; essai < 3; ++essai) {
+        if (esp_lcd_panel_io_rx_param(tp->io, reg, &v, 1) == ESP_OK) {
+            return v;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return -1;
+}
+
+esp_err_t bsp_touch_ecrire_registre(uint8_t reg, uint8_t valeur)
+{
+    ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_STATE, TAG, "Touch not initialized");
+    esp_err_t ret = ESP_FAIL;
+    for (int essai = 0; essai < 3 && ret != ESP_OK; ++essai) {
+        ret = esp_lcd_panel_io_tx_param(tp->io, reg, &valeur, 1);
+        if (ret != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+    return ret;
+}
+
+int bsp_display_lire_registre(uint8_t reg)
+{
+    if (io_handle == NULL) {
+        return -1;
+    }
+    uint8_t v = 0;
+    const uint32_t lcd_cmd = ((uint32_t)0x03 << 24) | ((uint32_t)reg << 8);
+    return esp_lcd_panel_io_rx_param(io_handle, lcd_cmd, &v, 1) == ESP_OK ? v : -1;
+}
+
+void bsp_diag_sommeil(FILE *f)
+{
+    /* Tactile FT3168 : mode d'alimentation (A5h : 0 actif, 1 veille « monitor », 3 hibernation),
+     * passage automatique en monitor (86h), délai avant monitor en s (87h), périodes (88h, 89h). */
+    static const uint8_t TP_REGS[] = {0xA5, 0x86, 0x87, 0x88, 0x89, 0xA6, 0xA8, 0xA3};
+    fprintf(f, "DIAG tactile");
+    for (size_t i = 0; i < sizeof(TP_REGS); ++i) {
+        fprintf(f, " %02X=%d", TP_REGS[i], bsp_touch_lire_registre(TP_REGS[i]));
+    }
+    fprintf(f, "\n");
+    /* ES8311 (haut-parleur) : 00h (marche), 01h (horloges), 0Dh, 0Eh, 12h, 14h, 15h, 17h, 32h. */
+    static const uint8_t ES8311_REGS[] = {0x00, 0x01, 0x02, 0x0D, 0x0E, 0x12, 0x14, 0x15, 0x17, 0x32, 0x45};
+    fprintf(f, "DIAG es8311");
+    for (size_t i = 0; i < sizeof(ES8311_REGS); ++i) {
+        fprintf(f, " %02X=%d", ES8311_REGS[i], bsp_lire_codec(speaker_ctrl_if, ES8311_REGS[i]));
+    }
+    fprintf(f, "\n");
+    /* ES7210 (micros) : 00h, 01h (horloges), 06h (alimentation), 40h, 47h à 4Ch. */
+    static const uint8_t ES7210_REGS[] = {0x00, 0x01, 0x06, 0x40, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C};
+    fprintf(f, "DIAG es7210");
+    for (size_t i = 0; i < sizeof(ES7210_REGS); ++i) {
+        fprintf(f, " %02X=%d", ES7210_REGS[i], bsp_lire_codec(microphone_ctrl_if, ES7210_REGS[i]));
+    }
+    fprintf(f, "\n");
+    /* QMI8658 : CTRL1 (02h, bit 0 = horloge arrêtée), CTRL7 (08h, 0 = tout coupé). */
+    fprintf(f, "DIAG qmi8658 00=%d 02=%d 08=%d\n", bsp_lire_i2c(0x6B, 0x00), bsp_lire_i2c(0x6B, 0x02),
+            bsp_lire_i2c(0x6B, 0x08));
+    /* Écran : 0Ah (mode d'alimentation : bit 4 sommeil quitté, bit 2 affichage), 0Fh. */
+    fprintf(f, "DIAG ecran 0A=%d 0F=%d\n", bsp_display_lire_registre(0x0A), bsp_display_lire_registre(0x0F));
+    fprintf(f, "DIAG broches ampli46=%d i2s_tx=%s i2s_rx=%s\n", gpio_get_level(BSP_POWER_AMP_IO),
+            i2s_tx_chan ? "cree" : "aucun", i2s_rx_chan ? "cree" : "aucun");
 }

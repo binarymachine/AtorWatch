@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdio.h>
 #include "sdkconfig.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -178,10 +179,26 @@ esp_err_t bsp_imu_sommeil(void);
 
 /**
  * @brief Remet la sortie ALDO2 de l'AXP2101 (alimentation de l'écran, DSI_PWR_EN),
- * coupée pendant un sommeil profond. À appeler avant bsp_display_start. Ne touche à rien d'autre
- * (lecture du registre 90h, bit 1 mis à 1 seulement s'il manque).
+ * coupée pendant un sommeil profond. À appeler avant bsp_display_start. Rallume aussi les
+ * sorties inutilisées (90h bits 2 à 7, 91h bit 0) coupées écran éteint, comme au démarrage de l'AXP2101
+ * (un redémarrage de l'ESP32 ne la remet pas à zéro). Ne touche ni ALDO1, ni les DCDC, ni la charge.
  */
 esp_err_t bsp_alim_ecran_remettre(void);
+
+/**
+ * @brief Relecture seule des registres de sommeil (tactile FT3168, ES8311, ES7210,
+ * QMI8658, écran) écrite dans f, lignes « DIAG … » (-1 : lecture impossible).
+ */
+void bsp_diag_sommeil(FILE *f);
+
+/** @brief Un registre du tactile FT3168 (-1 si illisible, 3 essais). */
+int bsp_touch_lire_registre(uint8_t reg);
+
+/** @brief Écrit un registre du tactile FT3168 (3 essais). */
+esp_err_t bsp_touch_ecrire_registre(uint8_t reg, uint8_t valeur);
+
+/** @brief Lit un registre de l'écran (commande de lecture 03h, -1 si impossible). */
+int bsp_display_lire_registre(uint8_t reg);
 
 /**
  * @brief Initialize speaker codec device

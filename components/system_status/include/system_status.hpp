@@ -85,6 +85,12 @@ esp_err_t set_wifi_temporary(bool on);
 /** Allume ou coupe la sortie ALDO2 de l'AXP2101 (alimentation de l'écran). */
 esp_err_t set_display_power(bool on);
 
+/**
+ * Coupe (true) ou rallume (false, état de l'AXP2101 au démarrage) les sorties inutilisées de l'AXP2101
+ * (ALDO3 vibreur, ALDO4, BLDO1, BLDO2, CPUSLDO, DLDO1, DLDO2). Ne touche ni ALDO1, ni ALDO2, ni les DCDC.
+ */
+esp_err_t set_unused_ldo_off(bool off);
+
 /** Lit des registres bruts de l'AXP2101 (journal de débogage). */
 esp_err_t read_pmu_registers(uint8_t reg, uint8_t *data, uint8_t len);
 

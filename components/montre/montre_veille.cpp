@@ -25,6 +25,11 @@
  *    profond après le délai réglé (2 h par défaut) sans rallumage ; mise à
  *    l'heure par Internet vers 4 h si le réglage est mis ; part du temps passé
  *    en veille légère au journal.
+ *  - Écran éteint, les broches de l'écran et du son gardent leur état en veille légère
+ *    (au lieu de flotter face aux entrées de l'écran et des codecs), les sorties inutilisées de
+ *    l'AXP2101 sont coupées et le tactile passe tout de suite en veille « monitor » ; chaque économie
+ *    se coupe par l'outil USB (« eco »). L'historique de la batterie survit au sommeil profond (écrit
+ *    en NVS juste avant, relu au réveil), avec une ligne avant et une ligne au réveil.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -53,6 +58,7 @@
 #include "esp_wifi.h"
 #include "driver/rtc_io.h"
 #include "reveil_ecran.hpp"
+#include "soc/gpio_struct.h"
 
 namespace montre {
 
@@ -141,6 +147,113 @@ char s_derniere_cause[48] = "démarrage";
 char s_demarrage[96] = "";
 uint32_t s_delai_allumage_ms = 0;
 
+// Économies écran éteint, coupables une par une (NVS « montre » / « eco_veille », bits) :
+//  1 BROCHES : écran, tactile et son gardent leurs sorties pendant la veille légère (au lieu de broches
+//    « en l'air » face aux entrées de l'écran et des codecs), et tenues pendant le sommeil profond ;
+//  2 RAILS : sorties inutilisées de l'AXP2101 coupées (ALDO3 vibreur, ALDO4, BLDO1-2, CPUSLDO, DLDO1-2) ;
+//  4 TACTILE : contrôleur tactile mis tout de suite en veille « monitor » (30 µA au lieu de 1,5 mA ;
+//    seul, il n'y passe qu'après 10 s sans toucher, registres 86h = 1 et 87h = 10). Il repasse de
+//    lui-même en mode actif au premier contact (comme après 10 s sans toucher, écran allumé ou non).
+// Essayé et abandonné : couper ALDO2 (DSI_PWR_EN de l'écran) et la remettre sans réinitialiser l'écran :
+// l'écran ne repart pas (plus aucun signal TE) ; avec la réinitialisation, 365 ms de plus.
+constexpr uint8_t ECO_BROCHES = 1;
+constexpr uint8_t ECO_RAILS = 2;
+constexpr uint8_t ECO_TACTILE = 4;
+constexpr uint8_t ECO_DEFAUT = ECO_BROCHES | ECO_RAILS | ECO_TACTILE;
+std::atomic<uint8_t> s_eco{ECO_DEFAUT};
+bool s_eco_lu = false;
+bool s_broches_tenues = false;
+bool s_rails_coupes = false;
+// Broches tenues : écran (QSPI 4-7 et 11, CS 12, RESET 8), tactile (RESET 9), son (MCLK 16, BCLK 41,
+// LRCK 45, DOUT 40).
+constexpr gpio_num_t BROCHES_TENUES[] = {BSP_LCD_DATA0, BSP_LCD_DATA1, BSP_LCD_DATA2, BSP_LCD_DATA3,
+                                         BSP_LCD_PCLK,  BSP_LCD_CS,    BSP_LCD_RST,   BSP_LCD_TOUCH_RST,
+                                         BSP_I2S_MCLK,  BSP_I2S_SCLK,  BSP_I2S_LCLK,  BSP_I2S_DOUT};
+// Délai du rallumage jusqu'à l'image envoyée à l'écran (fin du premier rendu LVGL).
+std::atomic<int64_t> s_image_t0_us{0};
+std::atomic<uint32_t> s_delai_image_ms{0};
+// Signal TE de l'écran (GPIO13) : impulsions à chaque image quand l'écran tourne, rien en sommeil.
+constexpr gpio_num_t GPIO_TE = GPIO_NUM_13;
+std::atomic<uint32_t> s_fronts_te{0};
+bool s_te_pret = false;
+// Essai de cycles éteindre / rallumer (commande « cycles »).
+std::atomic<int> s_cycles_demande{0};
+std::atomic<bool> s_cycles_noir{false};
+char s_cycles_resultat[512] = "aucun essai";
+
+void lire_eco()
+{
+    if (s_eco_lu) {
+        return;
+    }
+    s_eco_lu = true;
+    nvs_handle_t h = 0;
+    uint8_t v = ECO_DEFAUT;
+    if (nvs_open("montre", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_u8(h, "eco_veille", &v);
+        nvs_close(h);
+    }
+    s_eco.store(v);
+}
+
+bool eco(uint8_t bit)
+{
+    lire_eco();
+    return (s_eco.load() & bit) != 0;
+}
+
+// Écran éteint : les broches gardent leur état (sorties) pendant la veille légère ; écran allumé :
+// retour au réglage par défaut d'ESP-IDF (broches isolées en veille, ce qui ne sert pas écran allumé).
+void tenir_broches(bool tenir)
+{
+    if (tenir == s_broches_tenues) {
+        return;
+    }
+    for (gpio_num_t b : BROCHES_TENUES) {
+        if (tenir) {
+            gpio_sleep_sel_dis(b);
+        } else {
+            gpio_sleep_sel_en(b);
+        }
+    }
+    s_broches_tenues = tenir;
+}
+
+void IRAM_ATTR isr_te(void *arg)
+{
+    (void)arg;
+    s_fronts_te.fetch_add(1);
+}
+
+// Fronts du signal TE de l'écran pendant <ms> (preuve que l'écran tourne ou dort).
+uint32_t compter_te(uint32_t ms)
+{
+    if (!s_te_pret) {
+        gpio_config_t cfg = {};
+        cfg.pin_bit_mask = 1ULL << GPIO_TE;
+        cfg.mode = GPIO_MODE_INPUT;
+        cfg.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&cfg);
+        gpio_isr_handler_add(GPIO_TE, isr_te, nullptr);
+        s_te_pret = true;
+    }
+    const uint32_t avant = s_fronts_te.load();
+    gpio_set_intr_type(GPIO_TE, GPIO_INTR_ANYEDGE);
+    gpio_intr_enable(GPIO_TE);
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    gpio_intr_disable(GPIO_TE);
+    return s_fronts_te.load() - avant;
+}
+
+void sur_image(lv_event_t *e)
+{
+    (void)e;
+    const int64_t t0 = s_image_t0_us.exchange(0);
+    if (t0 > 0) {
+        s_delai_image_ms.store(static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000));
+    }
+}
+
 // Part du temps en veille légère (profilage de la gestion d'énergie).
 int64_t s_ls_avant_us = -1;
 int64_t s_ls_avant_t_us = 0;
@@ -174,7 +287,15 @@ struct MesureBatterie {
     uint16_t ignores;
     int8_t veille_pourcent;     // Part du temps en veille légère (-1 inconnue)
     uint16_t reveils_min;       // Sorties de veille légère par minute
+    uint8_t evenement;          // 0 mesure, 1 avant le sommeil profond, 2 réveil du sommeil profond
+    uint32_t dormi_s;           // Durée du sommeil profond (ligne « réveil »)
 };
+// L'historique survit au sommeil profond : écrit dans la NVS (une seule écriture, juste
+// avant l'endormissement), relu au réveil. Ainsi « batterie_hist » donne la nuit entière.
+constexpr char HIST_CLE[] = "hist_batt";
+constexpr uint32_t HIST_VERSION = 0x48353301;   // version du format
+bool s_hist_relu = false;
+bool s_reveil_a_noter = false;          // ligne « réveil du sommeil profond » à écrire dès que possible
 MesureBatterie *s_hist = nullptr;
 int s_hist_debut = 0;
 int s_hist_nb = 0;
@@ -319,6 +440,83 @@ void mesurer_veille_legere()
     s_ls_avant_t_us = maintenant;
 }
 
+// Statistiques de chaque veille légère (rappels d'entrée et de sortie de la gestion
+// d'énergie, appelés par la tâche IDLE) : durée prévue, cause du réveil, temps éveillé ensuite.
+#if CONFIG_PM_LIGHT_SLEEP_CALLBACKS
+struct StatsVeille {
+    uint32_t nb;                 // veilles entrées
+    uint32_t prevue[7];          // durée prévue : <20 ms, <100, <500, <1000, <2000, <5000, >=5000
+    uint32_t cause_minuterie;
+    uint32_t cause_gpio;
+    uint32_t cause_autre;
+    int64_t eveille_us;          // temps éveillé entre deux veilles (somme)
+    int64_t eveille_max_us;
+    int64_t dormi_us;
+    int64_t derniere_sortie_us;
+};
+StatsVeille s_sv = {};
+portMUX_TYPE s_sv_verrou = portMUX_INITIALIZER_UNLOCKED;
+
+esp_err_t sur_entree_veille(int64_t prevue_us, void *arg)
+{
+    (void)arg;
+    const int64_t maintenant = esp_timer_get_time();
+    static const int64_t BORNES[6] = {20000, 100000, 500000, 1000000, 2000000, 5000000};
+    int i = 0;
+    while (i < 6 && prevue_us >= BORNES[i]) {
+        ++i;
+    }
+    portENTER_CRITICAL_SAFE(&s_sv_verrou);
+    s_sv.nb++;
+    s_sv.prevue[i]++;
+    if (s_sv.derniere_sortie_us > 0) {
+        const int64_t e = maintenant - s_sv.derniere_sortie_us;
+        s_sv.eveille_us += e;
+        if (e > s_sv.eveille_max_us) {
+            s_sv.eveille_max_us = e;
+        }
+    }
+    portEXIT_CRITICAL_SAFE(&s_sv_verrou);
+    return ESP_OK;
+}
+
+esp_err_t sur_sortie_veille(int64_t dormi_us, void *arg)
+{
+    (void)arg;
+    if (dormi_us <= 0) {
+        return ESP_OK;   // veille non faite (trop courte ou refusée)
+    }
+    const uint32_t causes = esp_sleep_get_wakeup_causes();
+    portENTER_CRITICAL_SAFE(&s_sv_verrou);
+    if (causes & BIT(ESP_SLEEP_WAKEUP_GPIO)) {
+        s_sv.cause_gpio++;
+    } else if (causes & BIT(ESP_SLEEP_WAKEUP_TIMER)) {
+        s_sv.cause_minuterie++;
+    } else {
+        s_sv.cause_autre++;
+    }
+    s_sv.dormi_us += dormi_us;
+    s_sv.derniere_sortie_us = esp_timer_get_time();
+    portEXIT_CRITICAL_SAFE(&s_sv_verrou);
+    return ESP_OK;
+}
+
+void installer_stats_veille()
+{
+    static bool fait = false;
+    if (fait) {
+        return;
+    }
+    fait = true;
+    esp_pm_sleep_cbs_register_config_t cfg = {};
+    cfg.enter_cb = sur_entree_veille;
+    cfg.exit_cb = sur_sortie_veille;
+    esp_pm_light_sleep_register_cbs(&cfg);
+}
+#else
+void installer_stats_veille() {}
+#endif
+
 void configurer_pm(bool veille_legere)
 {
 #if CONFIG_PM_ENABLE
@@ -390,16 +588,23 @@ bool lire_contact(int32_t &x, int32_t &y)
     return true;
 }
 
-void journal_batterie(bool forcer)
+void relire_historique();
+
+void journal_batterie(bool forcer, uint8_t evenement = 0)
 {
     const int64_t maintenant = esp_timer_get_time();
     if (!forcer && maintenant < s_journal_prochain_us) {
         return;
     }
-    s_journal_prochain_us = maintenant + JOURNAL_BATTERIE_US;
     brookesia::system_status::Snapshot s = {};
     if (!brookesia::system_status::get_snapshot(s) || !s.battery_valid || !s.battery_present) {
-        return;
+        return;   // Réessayé au tour suivant (batterie pas encore lue au démarrage)
+    }
+    s_journal_prochain_us = maintenant + JOURNAL_BATTERIE_US;
+    relire_historique();
+    if (s_reveil_a_noter && evenement == 0) {
+        evenement = 2;
+        s_reveil_a_noter = false;
     }
     verifier_jour();
     MesureBatterie m = {};
@@ -418,6 +623,13 @@ void journal_batterie(bool forcer)
     mesurer_veille_legere();
     m.veille_pourcent = static_cast<int8_t>(s_ls_pourcent);
     m.reveils_min = s_ls_reveils_s < 0 ? 0xFFFF : static_cast<uint16_t>(s_ls_reveils_s * 60.0f + 0.5f);
+    m.evenement = evenement;
+    // Durée du sommeil profond = heure actuelle (RTC) - heure d'entrée - temps depuis le réveil.
+    m.dormi_s = 0;
+    if (evenement == 2 && s_rtc_sommeil.magique == MAGIQUE_SOMMEIL && temps_valide()) {
+        const int64_t d = m.heure - s_rtc_sommeil.heure - m.depuis_s;
+        m.dormi_s = d > 0 ? static_cast<uint32_t>(d) : 0;
+    }
     if (s_hist == nullptr) {
         s_hist = static_cast<MesureBatterie *>(
             heap_caps_calloc(HISTORIQUE_TAILLE, sizeof(MesureBatterie), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -433,15 +645,95 @@ void journal_batterie(bool forcer)
         }
         portEXIT_CRITICAL(&s_hist_verrou);
     }
-    ESP_LOGI(TAG, "Batterie : %d mV (repos %d mV), jauge %d %%, tension %d %%, affiché %d %% (%s), %s%s, "
+    ESP_LOGI(TAG, "Batterie%s : %d mV (repos %d mV), jauge %d %%, tension %d %%, affiché %d %% (%s), %s%s, "
              "écran %s ; réveils du jour : boutons %u, écran %u, contacts ignorés %u ; veille légère %d %% "
              "(%.2f sorties/s)",
+             evenement == 1 ? " (avant le sommeil profond)" : (evenement == 2 ? " (réveil du sommeil profond)" : ""),
              s.battery_voltage_mv, s.battery_rest_mv, s.battery_gauge_percent, s.battery_voltage_percent,
              s.battery_percent, s.battery_source == 1 ? "tension" : "jauge",
              s.vbus_present ? "USB" : "sur batterie", s.charging ? ", en charge" : "",
              s_allume.load() ? "allumé" : "éteint", static_cast<unsigned>(m.reveils_bouton),
              static_cast<unsigned>(m.reveils_ecran), static_cast<unsigned>(m.ignores), s_ls_pourcent,
              static_cast<double>(s_ls_reveils_s));
+}
+
+// Historique écrit dans la NVS avant le sommeil profond (format : version, nombre, mesures).
+void sauver_historique()
+{
+    if (s_hist == nullptr || s_hist_nb == 0) {
+        return;
+    }
+    const size_t taille = 8 + static_cast<size_t>(s_hist_nb) * sizeof(MesureBatterie);
+    uint8_t *tampon = static_cast<uint8_t *>(heap_caps_malloc(taille, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (tampon == nullptr) {
+        return;
+    }
+    const uint32_t entete[2] = {HIST_VERSION, static_cast<uint32_t>(s_hist_nb)};
+    std::memcpy(tampon, entete, 8);
+    for (int k = 0; k < s_hist_nb; ++k) {
+        std::memcpy(tampon + 8 + k * sizeof(MesureBatterie), &s_hist[(s_hist_debut + k) % HISTORIQUE_TAILLE],
+                    sizeof(MesureBatterie));
+    }
+    nvs_handle_t h = 0;
+    esp_err_t err = nvs_open("montre", NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_blob(h, HIST_CLE, tampon, taille);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    heap_caps_free(tampon);
+    ESP_LOGI(TAG, "Historique de la batterie gardé pour le réveil (%d mesures, %u octets) : %s", s_hist_nb,
+             static_cast<unsigned>(taille), esp_err_to_name(err));
+}
+
+// Au réveil du sommeil profond seulement, l'historique gardé est relu (avant la 1re mesure).
+void relire_historique()
+{
+    if (s_hist_relu) {
+        return;
+    }
+    s_hist_relu = true;
+    if (esp_reset_reason() != ESP_RST_DEEPSLEEP) {
+        return;
+    }
+    nvs_handle_t h = 0;
+    if (nvs_open("montre", NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    size_t taille = 0;
+    uint8_t *tampon = nullptr;
+    if (nvs_get_blob(h, HIST_CLE, nullptr, &taille) == ESP_OK && taille >= 8 &&
+            taille <= 8 + HISTORIQUE_TAILLE * sizeof(MesureBatterie)) {
+        tampon = static_cast<uint8_t *>(heap_caps_malloc(taille, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (tampon != nullptr && nvs_get_blob(h, HIST_CLE, tampon, &taille) != ESP_OK) {
+            heap_caps_free(tampon);
+            tampon = nullptr;
+        }
+    }
+    nvs_close(h);
+    if (tampon == nullptr) {
+        return;
+    }
+    uint32_t entete[2] = {};
+    std::memcpy(entete, tampon, 8);
+    const uint32_t nb = entete[1];
+    if (s_hist == nullptr) {
+        s_hist = static_cast<MesureBatterie *>(
+            heap_caps_calloc(HISTORIQUE_TAILLE, sizeof(MesureBatterie), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    if (entete[0] == HIST_VERSION && nb <= HISTORIQUE_TAILLE && taille == 8 + nb * sizeof(MesureBatterie) &&
+            s_hist != nullptr) {
+        portENTER_CRITICAL(&s_hist_verrou);
+        std::memcpy(s_hist, tampon + 8, nb * sizeof(MesureBatterie));
+        s_hist_debut = 0;
+        s_hist_nb = static_cast<int>(nb);
+        portEXIT_CRITICAL(&s_hist_verrou);
+        ESP_LOGI(TAG, "Historique de la batterie relu après le sommeil profond : %lu mesures",
+                 static_cast<unsigned long>(nb));
+    }
+    heap_caps_free(tampon);
 }
 
 int touches()
@@ -610,6 +902,28 @@ void eteindre_maintenant()
     lvgl_port_stop();
     lvgl_suspendre();
     bsp_display_sleep();
+    // Économies écran éteint (chacune coupable par « eco »).
+    lire_eco();
+    // Écran éteint, le contrôleur tactile ne répond pas toujours (veille « monitor ») : pas de messages
+    // d'erreur.
+    esp_log_level_set("FT5x06", ESP_LOG_NONE);
+    esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_NONE);
+    if (eco(ECO_TACTILE)) {
+        const esp_err_t err = bsp_touch_ecrire_registre(0xA5, 0x01);   // veille « monitor »
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Tactile non mis en veille monitor : %s", esp_err_to_name(err));
+        }
+    }
+    if (eco(ECO_BROCHES)) {
+        tenir_broches(true);
+    }
+    if (eco(ECO_RAILS) && !s_poignet.load()) {
+        const esp_err_t err = brookesia::system_status::set_unused_ldo_off(true);
+        s_rails_coupes = err == ESP_OK;
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Sorties inutilisées de l'AXP2101 non coupées : %s", esp_err_to_name(err));
+        }
+    }
     if (s_couper_aldo2.load()) {
         const esp_err_t err = brookesia::system_status::set_display_power(false);
         if (err == ESP_OK) {
@@ -640,6 +954,7 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     desarmer_tout();
     tactile_pour_lvgl();   // LVGL retrouve l'interruption du tactile
     configurer_pm(false);
+    s_image_t0_us.store(t0);
     int64_t t_aldo2 = 0;
     if (s_aldo2_coupe) {
         brookesia::system_status::set_display_power(true);
@@ -654,7 +969,16 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     if (luminosite < 20 || luminosite > 100) {
         luminosite = 60;
     }
+    if (s_cycles_noir.load()) {
+        luminosite = 0;   // Essai de cycles sans lumière
+    }
     bsp_display_wake(luminosite);
+    // Broches rendues à ESP-IDF, tactile en mode actif, sorties de l'AXP2101 remises.
+    tenir_broches(false);
+    if (s_rails_coupes) {
+        brookesia::system_status::set_unused_ldo_off(false);
+        s_rails_coupes = false;
+    }
     // Le doigt qui a rallumé l'écran ne doit rien toucher : on attend qu'il se lève.
     for (int i = 0; i < 20 && touches() > 0; ++i) {
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -720,7 +1044,8 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
 {
     brookesia::system_status::Snapshot snap = {};
     brookesia::system_status::get_snapshot(snap);
-    journal_batterie(true);
+    journal_batterie(true, 1);
+    sauver_historique();
     s_rtc_sommeil.magique = MAGIQUE_SOMMEIL;
     s_rtc_sommeil.heure = static_cast<int64_t>(time(nullptr));
     s_rtc_sommeil.mv = static_cast<int16_t>(snap.battery_valid ? snap.battery_voltage_mv : 0);
@@ -731,6 +1056,7 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
     // Tactile en hibernation (il ne peut pas réveiller : sa broche INT n'est pas une broche RTC),
     // alimentation de l'écran (ALDO2) coupée : elle est remise au démarrage suivant.
     bsp_touch_hiberner();
+    brookesia::system_status::set_unused_ldo_off(false);   // Rien ne les remet au démarrage
     brookesia::system_status::set_display_power(false);
     vTaskDelay(pdMS_TO_TICKS(50));
     // Broches gardées pendant le sommeil : remises à zéro de l'écran et du tactile hautes,
@@ -738,6 +1064,12 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
     gpio_set_level(GPIO_NUM_46, 0);
     for (gpio_num_t b : {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_12, GPIO_NUM_46}) {
         gpio_hold_en(b);
+    }
+    // Horloge et données de l'écran, horloges et sortie du son tenues aussi (au niveau actuel).
+    if (eco(ECO_BROCHES)) {
+        for (gpio_num_t b : BROCHES_TENUES) {
+            gpio_hold_en(b);
+        }
     }
     gpio_deep_sleep_hold_en();
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
@@ -821,12 +1153,122 @@ void verifier_wifi_jour()
     }
 }
 
+// N cycles éteindre / rallumer ; après chaque rallumage, la broche INT du tactile (38), les
+// registres du tactile, les sorties de l'AXP2101 doivent être revenus exactement comme avant l'essai, et
+// le signal TE de l'écran doit battre (écran éteint : aucun front).
+void essai_cycles(int n)
+{
+    if (!s_allume.load()) {
+        allumer_maintenant(Cause::AUTRE, "essai cycles");
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
+    const int luminosite = bsp_display_brightness_get();
+    static const uint8_t REGS[] = {0xA5, 0x86, 0x87, 0x88, 0x89};
+    int ref[5];
+    for (int k = 0; k < 5; ++k) {
+        ref[k] = bsp_touch_lire_registre(REGS[k]);
+    }
+    uint8_t ref90 = 0, ref91 = 0;
+    brookesia::system_status::read_pmu_registers(0x90, &ref90, 1);
+    brookesia::system_status::read_pmu_registers(0x91, &ref91, 1);
+    const uint32_t ref_type = GPIO.pin[38].int_type;
+    const uint32_t ref_ena = GPIO.pin[38].int_ena;
+    const uint32_t ref_wake = GPIO.pin[38].wakeup_enable;
+    int illisible = 0;
+    int bons = 0, mauvais_tactile = 0, mauvais_broche = 0, mauvais_axp = 0, te_eteint = 0, te_absent = 0;
+    uint32_t delai_max = 0, delai_total = 0, image_max = 0;
+    int off90_mauvais = 0;
+    s_cycles_noir.store(true);
+    for (int i = 0; i < n; ++i) {
+        eteindre_maintenant();
+        vTaskDelay(pdMS_TO_TICKS(150));
+        if (compter_te(60) != 0) {
+            ++te_eteint;
+        }
+        if (eco(ECO_RAILS) && !s_poignet.load()) {
+            uint8_t v = 0;
+            brookesia::system_status::read_pmu_registers(0x90, &v, 1);
+            if (v != (ref90 & 0x03)) {
+                ++off90_mauvais;
+            }
+        }
+        allumer_maintenant(Cause::AUTRE, "essai cycles");
+        delai_total += s_delai_allumage_ms;
+        if (s_delai_allumage_ms > delai_max) {
+            delai_max = s_delai_allumage_ms;
+        }
+        vTaskDelay(pdMS_TO_TICKS(60));
+        if (s_delai_image_ms.load() > image_max) {
+            image_max = s_delai_image_ms.load();
+        }
+        if (compter_te(60) == 0) {
+            ++te_absent;
+        }
+        bool ok = true;
+        // Registres du tactile : comparés seulement s'il répond (en veille « monitor », il ne répond pas
+        // tant qu'aucun doigt ne l'a réveillé ; A5h est 0 ou 1 selon qu'il est actif ou en veille).
+        int lu[5];
+        for (int k = 0; k < 5; ++k) {
+            lu[k] = bsp_touch_lire_registre(REGS[k]);
+        }
+        if (lu[1] < 0) {
+            ++illisible;
+        } else {
+            for (int k = 0; k < 5; ++k) {
+                if (ref[k] < 0) {
+                    ref[k] = lu[k];   // première lecture réussie : référence
+                }
+            }
+            for (int k = 1; k < 5; ++k) {
+                if (lu[k] != ref[k]) {
+                    ok = false;
+                    ++mauvais_tactile;
+                    break;
+                }
+            }
+            if (lu[0] != 0 && lu[0] != 1) {
+                ok = false;
+                ++mauvais_tactile;
+            }
+        }
+        if (GPIO.pin[38].int_type != ref_type || GPIO.pin[38].int_ena != ref_ena ||
+                GPIO.pin[38].wakeup_enable != ref_wake || gpio_get_level(GPIO_TACTILE_INT) != 1) {
+            ok = false;
+            ++mauvais_broche;
+        }
+        uint8_t v90 = 0, v91 = 0;
+        brookesia::system_status::read_pmu_registers(0x90, &v90, 1);
+        brookesia::system_status::read_pmu_registers(0x91, &v91, 1);
+        if (v90 != ref90 || v91 != ref91) {
+            ok = false;
+            ++mauvais_axp;
+        }
+        if (ok) {
+            ++bons;
+        }
+    }
+    s_cycles_noir.store(false);
+    bsp_display_brightness_set(luminosite);
+    std::snprintf(s_cycles_resultat, sizeof(s_cycles_resultat),
+                  "%d cycles : %d bons ; tactile illisible %d (veille monitor), ecarts tactile %d, broche INT %d, AXP2101 %d (eteint : 90h faux %d) ; "
+                  "TE eteint %d, TE absent allume %d ; rallumage moyen %lu ms, max %lu ms, image max %lu ms ; "
+                  "reference tactile A5=%d 86=%d 87=%d 88=%d 89=%d, INT type=%lu active=%lu reveil=%lu, 90h=%02X 91h=%02X",
+                  n, bons, illisible, mauvais_tactile, mauvais_broche, mauvais_axp, off90_mauvais, te_eteint, te_absent,
+                  static_cast<unsigned long>(n > 0 ? delai_total / n : 0), static_cast<unsigned long>(delai_max),
+                  static_cast<unsigned long>(image_max), ref[0], ref[1], ref[2], ref[3], ref[4],
+                  static_cast<unsigned long>(ref_type), static_cast<unsigned long>(ref_ena),
+                  static_cast<unsigned long>(ref_wake), ref90, ref91);
+    ESP_LOGI(TAG, "Essai : %s", s_cycles_resultat);
+    eteindre_maintenant();
+}
+
 void tache(void *arg)
 {
     (void)arg;
     s_tache = xTaskGetCurrentTaskHandle();
     configurer_boutons();
     configurer_interruptions();
+    installer_stats_veille();
     lire_reglages_350();
     if (s_demarrage[0] != '\0') {
         ESP_LOGI(TAG, "%s", s_demarrage);
@@ -840,6 +1282,10 @@ void tache(void *arg)
     mesurer_veille_legere();
 
     while (true) {
+        const int cycles = s_cycles_demande.exchange(0);
+        if (cycles > 0) {
+            essai_cycles(cycles);
+        }
         const bool boot = gpio_get_level(GPIO_BOOT) == 0;
         const bool pwr = gpio_get_level(GPIO_PWR) == 1;
         const bool boot_appui = boot && !boot_avant;
@@ -1002,6 +1448,10 @@ void definir_extinction_s(uint32_t secondes)
 void veille_demarrer(lv_display_t *display)
 {
     s_display = display;
+    if (bsp_display_lock(1000)) {
+        lv_display_add_event_cb(display, sur_image, LV_EVENT_REFR_READY, nullptr);
+        bsp_display_unlock();
+    }
     lire_extinction();
     if (xTaskCreatePinnedToCore(tache, "montre_veille", 4096, nullptr, 3, nullptr, tskNO_AFFINITY) != pdPASS) {
         ESP_LOGE(TAG, "Tâche de veille non créée");
@@ -1078,6 +1528,9 @@ void veille_demarrage()
     for (gpio_num_t b : {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_12, GPIO_NUM_46}) {
         gpio_hold_dis(b);
     }
+    for (gpio_num_t b : BROCHES_TENUES) {
+        gpio_hold_dis(b);
+    }
     // ALDO2 coupée pendant un sommeil profond (ou écran éteint, essai « aldo2 1 », avant un
     // redémarrage) : remise avant l'initialisation de l'écran.
     bsp_alim_ecran_remettre();
@@ -1088,6 +1541,8 @@ void veille_demarrage()
         std::snprintf(s_demarrage, sizeof(s_demarrage), "Réveil du sommeil profond par %s (n° %lu, tension avant %d mV)",
                       par, static_cast<unsigned long>(s_rtc_sommeil.nombre), s_rtc_sommeil.mv);
         std::snprintf(s_derniere_cause, sizeof(s_derniere_cause), "sommeil profond, %s", par);
+        // L'heure vient de la RTC (relue au démarrage, avant la 1re mesure de la batterie).
+        s_reveil_a_noter = true;
     } else {
         std::snprintf(s_demarrage, sizeof(s_demarrage), "Démarrage (cause %d)", static_cast<int>(esp_reset_reason()));
     }
@@ -1165,6 +1620,73 @@ VeilleInfos veille_infos()
     return v;
 }
 
+void veille_diag(FILE *f)
+{
+#if CONFIG_PM_LIGHT_SLEEP_CALLBACKS
+    StatsVeille v;
+    portENTER_CRITICAL(&s_sv_verrou);
+    v = s_sv;
+    s_sv = {};
+    portEXIT_CRITICAL(&s_sv_verrou);
+    const uint32_t reveils = v.cause_minuterie + v.cause_gpio + v.cause_autre;
+    fprintf(f, "DIAG veilles=%lu reveils=%lu (minuterie %lu, broche %lu, autre %lu) dormi=%lld ms "
+            "eveille=%lld ms (moyenne %lld ms, max %lld ms)\n", static_cast<unsigned long>(v.nb),
+            static_cast<unsigned long>(reveils), static_cast<unsigned long>(v.cause_minuterie),
+            static_cast<unsigned long>(v.cause_gpio), static_cast<unsigned long>(v.cause_autre),
+            static_cast<long long>(v.dormi_us / 1000), static_cast<long long>(v.eveille_us / 1000),
+            static_cast<long long>(reveils > 0 ? v.eveille_us / 1000 / reveils : 0),
+            static_cast<long long>(v.eveille_max_us / 1000));
+    fprintf(f, "DIAG duree_prevue <20ms=%lu <100ms=%lu <500ms=%lu <1s=%lu <2s=%lu <5s=%lu >=5s=%lu\n",
+            static_cast<unsigned long>(v.prevue[0]), static_cast<unsigned long>(v.prevue[1]),
+            static_cast<unsigned long>(v.prevue[2]), static_cast<unsigned long>(v.prevue[3]),
+            static_cast<unsigned long>(v.prevue[4]), static_cast<unsigned long>(v.prevue[5]),
+            static_cast<unsigned long>(v.prevue[6]));
+#else
+    fprintf(f, "DIAG statistiques de veille absentes (CONFIG_PM_LIGHT_SLEEP_CALLBACKS)\n");
+#endif
+}
+
+uint8_t veille_eco()
+{
+    lire_eco();
+    return s_eco.load();
+}
+
+void definir_veille_eco(uint8_t bits)
+{
+    lire_eco();
+    s_eco.store(bits);
+    nvs_handle_t h = 0;
+    if (nvs_open("montre", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "eco_veille", bits);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "Économies écran éteint : broches %d, sorties AXP2101 %d, tactile %d",
+             (bits & ECO_BROCHES) ? 1 : 0, (bits & ECO_RAILS) ? 1 : 0, (bits & ECO_TACTILE) ? 1 : 0);
+}
+
+void veille_essai_cycles(int n)
+{
+    s_cycles_demande.store(n);
+    reveiller_tache();
+}
+
+const char *veille_resultat_cycles()
+{
+    return s_cycles_resultat;
+}
+
+uint32_t veille_compter_te(uint32_t ms)
+{
+    return compter_te(ms);
+}
+
+uint32_t veille_delai_image_ms()
+{
+    return s_delai_image_ms.load();
+}
+
 void veille_mesurer_maintenant()
 {
     mesurer_veille_legere();
@@ -1235,11 +1757,16 @@ void veille_journal_batterie()
     journal_batterie(true);
 }
 
+void veille_garder_historique()
+{
+    sauver_historique();
+}
+
 void veille_historique_batterie()
 {
     // Une ligne par mesure (toutes les 5 min, 24 h au plus) ; écrit avec printf (outil USB).
     printf("HIST heure;depuis_s;mV;mV_repos;jauge;tension;affiche;source;usb;charge;ecran;rev_boutons;rev_ecran;ignores;"
-           "veille_pc;sorties_min\n");
+           "veille_pc;sorties_min;evenement;dormi_s\n");
     if (s_hist == nullptr) {
         printf("HIST (vide)\n");
         return;
@@ -1260,11 +1787,13 @@ void veille_historique_batterie()
         localtime_r(&h, &t);
         char heure[24];
         strftime(heure, sizeof(heure), "%d/%m %H:%M", &t);
-        printf("HIST %s;%lld;%d;%d;%d;%d;%d;%s;%d;%d;%d;%u;%u;%u;%d;%d\n", heure, static_cast<long long>(m.depuis_s),
+        static const char *const EVENEMENTS[] = {"-", "avant_sommeil_profond", "reveil_sommeil_profond"};
+        printf("HIST %s;%lld;%d;%d;%d;%d;%d;%s;%d;%d;%d;%u;%u;%u;%d;%d;%s;%lu\n", heure, static_cast<long long>(m.depuis_s),
                m.mv, m.mv_repos, m.jauge, m.tension, m.affiche, (m.drapeaux & 8) ? "tension" : "jauge",
                (m.drapeaux & 1) ? 1 : 0, (m.drapeaux & 2) ? 1 : 0, (m.drapeaux & 4) ? 1 : 0,
                m.reveils_bouton, m.reveils_ecran, m.ignores, m.veille_pourcent,
-               m.reveils_min == 0xFFFF ? -1 : static_cast<int>(m.reveils_min));
+               m.reveils_min == 0xFFFF ? -1 : static_cast<int>(m.reveils_min),
+               m.evenement < 3 ? EVENEMENTS[m.evenement] : "?", static_cast<unsigned long>(m.dormi_s));
     }
     printf("HIST fin (%d mesures)\n", nb);
 }

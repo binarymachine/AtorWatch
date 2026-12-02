@@ -1141,6 +1141,39 @@ esp_err_t set_display_power(bool on)
     return monitor().setDisplayPower(on);
 }
 
+// Sorties de l'AXP2101 qui n'alimentent rien d'utile écran éteint (schéma Waveshare) :
+// ALDO3 (vibreur), ALDO4, BLDO1, BLDO2, CPUSLDO, DLDO1 (registre 90h, bits 2 à 7) et DLDO2 (91h,
+// bit 0). Jamais touchées : ALDO1 (A3V3, son), ALDO2 (écran), les DCDC (DCDC1 = VCC3V3 : ESP32,
+// mémoire, tactile, RTC), la charge. Au rallumage, elles sont rallumées (état de l'AXP2101 au démarrage).
+esp_err_t set_unused_ldo_off(bool off)
+{
+    static bool is_off = false;
+    if (off == is_off) {
+        return ESP_OK;
+    }
+    uint8_t r90 = 0;
+    uint8_t r91 = 0;
+    if (pmuRegisterRead(0, 0x90, &r90, 1) != 0 || pmuRegisterRead(0, 0x91, &r91, 1) != 0) {
+        return pmu_i2c_error.load();
+    }
+    uint8_t w90 = 0;
+    uint8_t w91 = 0;
+    if (off) {
+        w90 = r90 & 0x03;
+        w91 = r91 & static_cast<uint8_t>(~0x01);
+    } else {
+        // Remises allumées comme au démarrage (l'AXP2101 les allume toutes ; elle n'est pas remise à
+        // zéro quand l'ESP32 redémarre : le démarrage les rallume aussi, bsp_alim_ecran_remettre).
+        w90 = static_cast<uint8_t>(r90 | 0xFC);
+        w91 = static_cast<uint8_t>(r91 | 0x01);
+    }
+    if (pmuRegisterWrite(0, 0x90, &w90, 1) != 0 || pmuRegisterWrite(0, 0x91, &w91, 1) != 0) {
+        return pmu_i2c_error.load();
+    }
+    is_off = off;
+    return ESP_OK;
+}
+
 esp_err_t read_pmu_registers(uint8_t reg, uint8_t *data, uint8_t len)
 {
     return pmuRegisterRead(0, reg, data, len) == 0 ? ESP_OK : pmu_i2c_error.load();

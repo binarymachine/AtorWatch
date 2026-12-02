@@ -13,16 +13,20 @@
  *   pmu               registres de l'AXP2101 (lecture seule)
  *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
  *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
- *   ator mode -1|0|1  écran de départ, compagnon ou autre mode d'Ator
+ *   ator mode -1|0|1  Écran de départ, compagnon ou autre mode d'Ator
  *   reveil [double|simple|jamais]   Réveil par l'écran, réveils du jour
  *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
  *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
  *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
- *   pm | veille  verrous d'énergie ; part du temps en veille légère
- *   sommeil [<min>]  sommeil profond après <min> écran éteint (0 = jamais)
- *   essai_profond <s> sommeil profond tout de suite, réveil par la minuterie après <s> s
- *   wifi_jour [0|1|maintenant]  heure par Internet chaque jour vers 4 h
- *   style_essai <n>|-1  cadran n (0 à 6) montré sans être gardé ; -1 : celui gardé
+ *   pm | veille       Verrous d'énergie ; part du temps en veille légère
+ *   sommeil [<min>]   Sommeil profond après <min> écran éteint (0 = jamais)
+ *   essai_profond <s> Sommeil profond tout de suite, réveil par la minuterie après <s> s
+ *   wifi_jour [0|1|maintenant]  Heure par Internet chaque jour vers 4 h
+ *   style_essai <n>|-1  Cadran n (0 à 6) montré sans être gardé ; -1 : celui gardé
+ *   diag | taches     Registres de sommeil (tactile, son, capteur, AXP2101) et
+ *                     statistiques des veilles légères ; tâches et temps de calcul
+ *   eco [broches|rails|tactile 0|1|defaut]  Économies écran éteint, une par une
+ *   cycles [n] | te   N cycles éteindre / rallumer vérifiés ; signal TE de l'écran
  * Un autre composant peut ajouter ses commandes (debug_ajouter_commande).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -348,6 +352,52 @@ void pmu()
     }
 }
 
+// Liste des tâches et part du temps de calcul de chacune depuis l'appel précédent.
+void taches()
+{
+#if CONFIG_FREERTOS_USE_TRACE_FACILITY && CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+    constexpr int MAX = 48;
+    static TaskStatus_t *t = nullptr;
+    static struct { TaskHandle_t h; configRUN_TIME_COUNTER_TYPE avant; } prec[MAX];
+    static int nb_prec = 0;
+    static configRUN_TIME_COUNTER_TYPE total_avant = 0;
+    if (t == nullptr) {
+        t = static_cast<TaskStatus_t *>(heap_caps_malloc(sizeof(TaskStatus_t) * MAX, MALLOC_CAP_SPIRAM));
+        if (t == nullptr) {
+            printf("ERREUR taches : memoire\n");
+            return;
+        }
+    }
+    configRUN_TIME_COUNTER_TYPE total = 0;
+    const UBaseType_t n = uxTaskGetSystemState(t, MAX, &total);
+    const configRUN_TIME_COUNTER_TYPE duree = total - total_avant;
+    static const char ETATS[] = "XRBSD?";
+    for (UBaseType_t i = 0; i < n; ++i) {
+        configRUN_TIME_COUNTER_TYPE avant = 0;
+        for (int k = 0; k < nb_prec; ++k) {
+            if (prec[k].h == t[i].xHandle) {
+                avant = prec[k].avant;
+            }
+        }
+        const configRUN_TIME_COUNTER_TYPE d = t[i].ulRunTimeCounter - avant;
+        printf("TACHE %-16s etat=%c prio=%2u temps=%llu us (%.3f %%)\n", t[i].pcTaskName,
+               ETATS[t[i].eCurrentState < 5 ? t[i].eCurrentState : 5], static_cast<unsigned>(t[i].uxCurrentPriority),
+               static_cast<unsigned long long>(d),
+               duree > 0 ? 100.0 * static_cast<double>(d) / static_cast<double>(duree) : 0.0);
+    }
+    nb_prec = 0;
+    for (UBaseType_t i = 0; i < n && nb_prec < MAX; ++i) {
+        prec[nb_prec].h = t[i].xHandle;
+        prec[nb_prec].avant = t[i].ulRunTimeCounter;
+        ++nb_prec;
+    }
+    total_avant = total;
+    printf("TACHES %u, periode %llu us\n", static_cast<unsigned>(n), static_cast<unsigned long long>(duree));
+#else
+    printf("ERREUR taches : CONFIG_FREERTOS_USE_TRACE_FACILITY et GENERATE_RUN_TIME_STATS absents\n");
+#endif
+}
+
 void avec_lvgl(void (*f)())
 {
     if (bsp_display_lock(1000)) {
@@ -432,7 +482,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s>, wifi_jour [0|1|maintenant], redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s>, wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -541,6 +591,55 @@ void executer(char *ligne)
                    static_cast<unsigned>(GPIO.pin[b].int_type), static_cast<unsigned>(GPIO.pin[b].int_ena),
                    static_cast<unsigned>(GPIO.pin[b].wakeup_enable));
         }
+    } else if (est("taches")) {
+        // Tâches FreeRTOS, temps de calcul depuis l'appel précédent.
+        taches();
+    } else if (est("diag")) {
+        // Relecture des registres de sommeil (tactile, son, capteur, écran), de l'AXP2101,
+        // et statistiques des veilles légères depuis l'appel précédent.
+        bsp_diag_sommeil(stdout);
+        uint8_t v[2] = {};
+        if (brookesia::system_status::read_pmu_registers(0x80, v, 1) == ESP_OK &&
+                brookesia::system_status::read_pmu_registers(0x90, v + 1, 1) == ESP_OK) {
+            uint8_t w = 0;
+            brookesia::system_status::read_pmu_registers(0x91, &w, 1);
+            printf("DIAG axp2101 80=%02X 90=%02X 91=%02X\n", v[0], v[1], w);
+        }
+        veille_diag(stdout);
+    } else if (est("eco")) {
+        // Économies écran éteint, une par une (gardées en NVS).
+        static const struct { const char *nom; uint8_t bit; } ECO[] = {
+            {"broches", 1}, {"rails", 2}, {"tactile", 4}};
+        if (arg != nullptr) {
+            char nom[16] = {};
+            int v = -1;
+            if (std::sscanf(arg, "%15s %d", nom, &v) == 2 && (v == 0 || v == 1)) {
+                for (const auto &e : ECO) {
+                    if (std::strcmp(nom, e.nom) == 0) {
+                        const uint8_t bits = veille_eco();
+                        definir_veille_eco(v ? (bits | e.bit) : (bits & ~e.bit));
+                    }
+                }
+            } else if (std::strcmp(arg, "defaut") == 0) {
+                definir_veille_eco(7);
+            }
+        }
+        const uint8_t b = veille_eco();
+        printf("OK eco broches=%d rails=%d tactile=%d (a la prochaine extinction de l'ecran)\n",
+               (b & 1) ? 1 : 0, (b & 2) ? 1 : 0, (b & 4) ? 1 : 0);
+    } else if (est("cycles")) {
+        // N cycles éteindre / rallumer sans lumière, avec vérifications (résultat : « cycles »).
+        const int n = arg != nullptr ? std::atoi(arg) : 0;
+        if (n > 0 && n <= 500) {
+            veille_essai_cycles(n);
+            printf("OK cycles %d lances (resultat : commande « cycles »)\n", n);
+        } else {
+            printf("CYCLES %s\n", veille_resultat_cycles());
+        }
+    } else if (est("te")) {
+        // Fronts du signal TE de l'écran en 200 ms (écran allumé : environ 24 ; en sommeil : 0).
+        printf("OK te %lu fronts en 200 ms ; dernier rallumage jusqu'a l'image %lu ms\n",
+               static_cast<unsigned long>(veille_compter_te(200)), static_cast<unsigned long>(veille_delai_image_ms()));
     } else if (est("minuteries")) {
         // Minuteries esp_timer (une minuterie rapide empêche la veille légère).
         esp_timer_dump(stdout);

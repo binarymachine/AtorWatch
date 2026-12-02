@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdio>
 #include <cstdint>
 #include <ctime>
 #include "lvgl.h"
@@ -186,6 +187,7 @@ ReveilsJour veille_reveils_jour();
 // Débogage : doigt virtuel écran éteint ; durées en ms : contact, pause, contact… ; dx : glissement.
 bool veille_contact_virtuel(const uint32_t *durees_ms, int nombre, int32_t dx);
 void veille_journal_batterie();             // écrit tout de suite la ligne « Batterie : … » au journal
+void veille_garder_historique();            // Historique de la batterie écrit en NVS (gardé au réveil)
 void veille_historique_batterie();          // mesures des dernières 24 h (une toutes les 5 min)
 // Sommeil profond, mise à l'heure de la nuit, état de la veille.
 void veille_demarrage();                    // tout au début d'app_main (broches gardées, cause du réveil)
@@ -214,6 +216,16 @@ struct VeilleInfos {
     int int_tactile = -1;                   // niveau de la broche INT maintenant (1 = repos)
 };
 VeilleInfos veille_infos();
+// Statistiques des veilles légères (durées prévues, causes de réveil, temps éveillé).
+void veille_diag(FILE *f);
+// Économies écran éteint (bits : 1 broches, 2 sorties AXP2101, 4 tactile),
+// gardées en NVS ; essai de cycles éteindre / rallumer ; signal TE de l'écran ; délai jusqu'à l'image.
+uint8_t veille_eco();
+void definir_veille_eco(uint8_t bits);
+void veille_essai_cycles(int n);
+const char *veille_resultat_cycles();
+uint32_t veille_compter_te(uint32_t ms);
+uint32_t veille_delai_image_ms();
 
 /* --- Débogage par le port série (montre_debug.cpp) --- */
 void debug_demarrer(lv_display_t *display);
