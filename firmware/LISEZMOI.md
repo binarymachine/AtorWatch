@@ -1,7 +1,8 @@
 # Installer AtorWatch sans compiler
 
-Ces fichiers ont été compilés depuis ce dépôt. Ils n'ont pas encore été essayés sur une montre après
-compilation.
+**Version 2.0** (02/12/2026). Ces fichiers ont été compilés depuis ce dépôt. Le programme `atorwatch.bin` de la
+version 2.0 a été essayé sur une montre (installé seul, à son adresse : démarrage, cadrans, réveil par double
+appui au doigt virtuel, veille légère, sommeil profond avec réveil).
 
 ## Pour quelle montre
 
@@ -33,7 +34,7 @@ La montre redémarre toute seule à la fin, sur le cadran (Noir par défaut).
 | `bootloader.bin` | `0x0` | chargeur de démarrage | 22 224 |
 | `partitions.bin` | `0x8000` | table des partitions (celle d'origine de Waveshare) | 3 072 |
 | `ota_data_initial.bin` | `0x10d000` | choix du programme à démarrer | 8 192 |
-| `atorwatch.bin` | `0x200000` | le programme AtorWatch | 3 756 864 |
+| `atorwatch.bin` | `0x200000` | le programme AtorWatch 2.0 | 3 775 584 |
 | `storage.bin` | `0xa00000` | partition `storage` (images, sons, polices) | 6 291 456 |
 
 Ce sont exactement les fichiers et les adresses que `idf.py flash` écrit (d'après `build/flash_args`).
@@ -43,6 +44,18 @@ Ce sont exactement les fichiers et les adresses que `idf.py flash` écrit (d'apr
 Aucun port, ou esptool n'arrive pas à se connecter : **maintenir BOOT**, appuyer brièvement sur **PWR**
 (ou rebrancher le câble), **relâcher BOOT**. La montre passe en mode chargement ; relancer la commande.
 Fermer tout autre programme qui utilise le port (moniteur série).
+
+## Mettre à jour une montre qui a déjà AtorWatch
+
+Pour passer de la version 1.0 à la 2.0, seul `atorwatch.bin` a changé : on peut n'écrire que lui (réglages,
+Wi-Fi et images de la montre gardés) :
+
+```sh
+python -m esptool --chip esp32s3 -p /dev/cu.usbmodem14201 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB 0x200000 atorwatch.bin
+```
+
+Nouveaux réglages de la version 2.0 (Settings › Display › Montre) : **Sommeil profond après** (2 heures par
+défaut) et **Heure par Internet chaque nuit (4 h)** (arrêt par défaut).
 
 ## Ce qui est gardé
 
@@ -63,15 +76,20 @@ Vérifier avec `shasum -a 256 *.bin` (macOS, Linux) ou `certutil -hashfile atorw
 80c28dedb313f4fa893a7df284cf69616aa2e4a81f787d3cf1e0641207c43f6f  bootloader.bin
 922bc52f1c5451bb6f8f12fc864696b5308283df69e54d3e82582459de044ade  partitions.bin
 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
-e3de7850a53636f110bd3d12277f81ea0ae0641891adb5d72d2f85bec99bf646  atorwatch.bin
+17968de72ee5108d46a42997b0f3e6dd4a083bbabc05127045879d6f0a702557  atorwatch.bin
 fb195b95c527f4a7c22e0fd5ba7591563ed5156a0ababf7be24bbd8246674732  storage.bin
 ```
 
 ## Compilation
 
-- Date : 02/12/2026 (réveil par double appui, pourcentage de batterie selon la tension).
-- Source : le commit `f9fa868` de ce dépôt, dans un clone neuf. Seul `atorwatch.bin` a changé depuis la
-  version 1.0 (29/11/2026) : `bootloader.bin`, `partitions.bin`, `ota_data_initial.bin` et `storage.bin` sont
-  identiques octet pour octet.
+- Version **2.0**, date : 02/12/2026 (veille légère enfin effective écran éteint, réveil par double appui du
+  premier coup, 100 % à 4,16 V, sommeil profond, heure par Internet chaque nuit, cadrans sur fond noir).
+- Source : le commit `f5b3e87` de ce dépôt (le tag `v2.0` n'y ajoute que `firmware/`), dans un clone neuf
+  nommé `AtorWatch`. Seul `atorwatch.bin` a changé depuis la version 1.0 (29/11/2026) : `bootloader.bin`, `partitions.bin`,
+  `ota_data_initial.bin` et `storage.bin` sont identiques octet pour octet.
 - ESP-IDF v5.5.5, `sh tools/idf.sh build`, compilation reproductible (`CONFIG_APP_REPRODUCIBLE_BUILD=y`) :
-  aucun chemin de la machine de compilation dans les fichiers.
+  aucun chemin de la machine de compilation dans les fichiers. Deux clones neufs, dans deux dossiers
+  différents, donnent le même `atorwatch.bin` (le nom du dossier du dépôt, `AtorWatch`, entre dans le
+  programme : garder ce nom pour retrouver la même empreinte ; compiler dans un dossier dont le chemin
+  ne passe pas par un lien symbolique, par exemple pas sous `/tmp` sur macOS).
+- Version du programme écrite dans l'image : `2.0` (`esptool.py image_info atorwatch.bin`).
