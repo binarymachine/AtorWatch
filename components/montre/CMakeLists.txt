@@ -34,5 +34,6 @@ idf_component_register(
         nvs_flash
         bt
         esp_hw_support
+        storage_service
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

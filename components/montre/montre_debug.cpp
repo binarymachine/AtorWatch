@@ -53,6 +53,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "system_status.hpp"
+#include "storage_service.h"
+#include "esp_bt.h"
+#include "esp_wifi.h"
 
 namespace montre {
 
@@ -606,6 +609,17 @@ void executer(char *ligne)
             printf("DIAG axp2101 80=%02X 90=%02X 91=%02X\n", v[0], v[1], w);
         }
         veille_diag(stdout);
+        // Carte microSD (alimentée par VCC3V3, sans interrupteur) : montée ou non ; Bluetooth ; Wi-Fi.
+        storage_service_info_t sd = {};
+        if (storage_service_get_info(&sd) == ESP_OK) {
+            static const char *const ETATS_SD[] = {"non initialisee", "non montee", "montage", "montee", "ejection", "erreur"};
+            printf("DIAG carte_sd etat=%s baux=%lu\n", sd.state <= 5 ? ETATS_SD[sd.state] : "?",
+                   static_cast<unsigned long>(sd.active_leases));
+        }
+        wifi_mode_t mode_wifi = WIFI_MODE_NULL;
+        const esp_err_t err_wifi = esp_wifi_get_mode(&mode_wifi);
+        printf("DIAG bluetooth controleur=%d (0 absent, 1 initialise, 2 actif) wifi=%s mode=%d\n",
+               static_cast<int>(esp_bt_controller_get_status()), esp_err_to_name(err_wifi), static_cast<int>(mode_wifi));
     } else if (est("eco")) {
         // Économies écran éteint, une par une (gardées en NVS).
         static const struct { const char *nom; uint8_t bit; } ECO[] = {
