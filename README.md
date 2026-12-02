@@ -90,15 +90,30 @@ l'horloge RTC de la montre ; dès que le Wi-Fi est connecté (Settings › WLAN)
 Internet (`pool.ntp.org`). Sans Wi-Fi, l'outil USB met la montre à l'heure de l'ordinateur.
 
 **Économies de batterie** : l'écran s'éteint après le délai réglé (10 secondes par défaut) ou par **PWR** ;
-il se rallume par **PWR**, **BOOT** ou un toucher, toujours sur le cadran. Écran éteint et sur batterie
-seulement, le processeur passe en veille légère. Le circuit audio reste fermé tant qu'aucune application ne
+il se rallume par **PWR**, **BOOT** ou un **double appui** sur l'écran, toujours sur le cadran. Écran éteint et
+sur batterie seulement, le processeur passe en veille légère. Le circuit audio reste fermé tant qu'aucune application ne
 joue de son.
 
 **Réglages ajoutés** (en français) :
 
-- Settings › Display › **Montre** : **Extinction de l'écran** (5 s, 10 s, 15 s, 30 s, 1 min, 5 min, Jamais) ;
+- Settings › Display › **Montre** : **Extinction de l'écran** (5 s, 10 s, 15 s, 30 s, 1 min, 5 min, Jamais),
+  **Réveil par l'écran** (Double appui, Simple appui, Jamais) et **Réveils aujourd'hui** ;
 - Settings › Power & Network › Battery : **Tension** de la batterie et **Recharge rapide** (400 mA au lieu de
   200 mA). **La recharge rapide ne convient qu'à une batterie d'au moins 400 mAh** ; sinon, laisser 200 mA.
+  Aussi : **Jauge de la puce**, **Selon la tension**, **Affiché selon** et le bouton **Nouvelle batterie**.
+
+**Réveil par double appui** : écran éteint, un seul toucher ne rallume plus l'écran (un pull ou une manche qui
+frotte le rallumait sans cesse). Il faut deux appuis courts et nets au même endroit : chacun de 350 ms au plus,
+le 2e moins de 500 ms après le 1er. Un contact qui dure plus de 600 ms ou qui glisse est ignoré. Rallumé par
+l'écran sans vrai appui ensuite, l'écran se rééteint après 3 s. « Simple appui » garde l'ancien comportement,
+« Jamais » laisse seulement PWR et BOOT. Les réveils du jour (boutons, écran, contacts ignorés) sont comptés.
+
+**Batterie** : la jauge du circuit d'alimentation (AXP2101) peut se tromper, surtout avec une nouvelle batterie.
+La montre calcule aussi un pourcentage à partir de la tension (courbe d'une batterie LiPo 4,2 V au repos,
+corrigée en charge et écran allumé) et l'affiche à la place de la jauge quand, au repos, l'écart dépasse
+20 points ; elle revient à la jauge quand elle redevient cohérente. **Nouvelle batterie** remet la jauge à zéro
+(sans toucher à la tension de fin de charge ni au courant de charge). Le journal donne la tension et les deux
+pourcentages toutes les 5 minutes ; les dernières 24 h restent en mémoire (`batterie_hist`).
 
 ### Compagnon d'Ator
 
@@ -264,7 +279,9 @@ pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator 
 `ator ecran 0|1|2` ; pour AtorSpeed : `atorspeed info` (lectures par seconde, seuil, maximum, bips),
 `atorspeed regime <n>|reel` (régime simulé), `atorspeed toucher`, `atorspeed seuil <n>`, `atorspeed max <n>`,
 `atorspeed defaut` (3500 / 5000), `atorspeed amplitude <0-9000>` (volume du bip, non gardé),
-`atorspeed oublier` (oublie le module retenu).
+`atorspeed oublier` (oublie le module retenu) ; réveil et batterie : `reveil [double|simple|jamais]`,
+`contact 150 150 150` (double appui virtuel écran éteint), `contact 900` (contact long), `contact_glisse 300 150`,
+`batterie_journal`, `batterie_hist`. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
 `atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
@@ -314,8 +331,8 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 
 ## Limites connues
 
-- **Pas encore de batterie** dans la montre de ce projet : la veille légère sur batterie et la durée de la
-  batterie n'ont pas été mesurées.
+- **Batterie** : une batterie LiPo de 350 mAh est maintenant posée ; la durée sur batterie n'est pas encore
+  mesurée, et le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
 - **AtorSpeed** a été essayé sur route : un trajet de 60 km dans un Renault Scénic de 2013, avec un module OBD
   Bluetooth. Il ne marche qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un
   téléphone connecté au même module.

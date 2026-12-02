@@ -36,6 +36,12 @@ struct Snapshot {
     // Ajouts : tension de la batterie et présence de l'USB.
     int battery_voltage_mv = -1;
     bool vbus_present = false;
+    // Battery_percent est le pourcentage affiché ; il vient de la jauge de l'AXP2101
+    // ou, si elle n'est pas jugée fiable, de la tension (courbe LiPo 4,2 V au repos).
+    int battery_gauge_percent = -1;     // jauge de la puce
+    int battery_voltage_percent = -1;   // calculé à partir de la tension corrigée
+    int battery_rest_mv = -1;           // tension corrigée (estimation au repos)
+    uint8_t battery_source = 0;         // 0 = jauge, 1 = tension
 };
 
 /**
@@ -79,5 +85,19 @@ esp_err_t read_pmu_registers(uint8_t reg, uint8_t *data, uint8_t len);
 /** « Recharge rapide » (400 mA) ou normale (200 mA), gardé en NVS. */
 esp_err_t set_fast_charge(bool fast);
 bool fast_charge();
+
+/** Écran allumé ou éteint (correction de la tension, contrôle de la jauge au repos). */
+void set_display_on(bool on);
+
+/**
+ * Bouton « Nouvelle batterie ». Remet la jauge de l'AXP2101 à zéro (REG17 bit 2, comme
+ * XPowersLib avant de charger un modèle de batterie) et affiche le pourcentage selon la tension
+ * jusqu'à ce que la jauge redevienne cohérente. Ne touche ni à la tension de fin de charge ni au
+ * courant de charge.
+ */
+esp_err_t new_battery();
+
+/** Contrôles de la jauge (de suite) : cohérents, et en fort écart. */
+void gauge_checks(int &good, int &bad);
 
 } // namespace brookesia::system_status

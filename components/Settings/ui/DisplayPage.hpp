@@ -21,6 +21,9 @@ public:
 private:
     static void event_handler_cb(lv_event_t *e);
     void add_watch_settings();
+    void refresh_reveils();
+    lv_obj_t *reveils_label = nullptr;
+    lv_timer_t *reveils_timer = nullptr;
     static DisplayPage *_instance;
     lv_obj_t *page_root;
     lv_obj_t *label;

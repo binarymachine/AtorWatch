@@ -12,6 +12,7 @@ idf_component_register(
         "montre_faces.cpp"
         "montre_atorspeed.cpp"
         "montre_obd.cpp"
+        "reveil_ecran.cpp"
         "images/img_app_ator.c"
         "images/img_app_cadrans.c"
         ${MONTRE_FONTS}

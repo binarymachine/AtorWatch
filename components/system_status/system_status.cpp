@@ -22,6 +22,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "esp_timer.h"
+#include "batterie_calcul.hpp"
 
 #define XPOWERS_CHIP_AXP2101
 #include "XPowersLib.h"
@@ -187,6 +189,8 @@ public:
 
         _status_bar = status_bar;
         _refresh_period_ms = refresh_period_ms;
+        // Source du pourcentage gardée en NVS (tension si la jauge a été jugée non fiable).
+        _estimateur = batterie::Estimateur(loadBatterySource());
         _wifi_enabled.store(wifi_enabled);
         _wifi_started.store(false);
         _wifi_event_connected.store(false);
@@ -419,7 +423,75 @@ public:
         return _fast_charge.load();
     }
 
+
+    void setDisplayOn(bool on)
+    {
+        _display_on.store(on);
+    }
+
+    esp_err_t newBattery()
+    {
+        _new_battery_requested.store(true);
+        return ESP_OK;
+    }
+
+    void gaugeChecks(int &good, int &bad) const
+    {
+        good = _gauge_good.load();
+        bad = _gauge_bad.load();
+    }
+
 private:
+    // Source du pourcentage (0 jauge, 1 tension), NVS « montre » / « bat_source ».
+    static batterie::Source loadBatterySource()
+    {
+        nvs_handle_t handle = 0;
+        uint8_t value = 0;
+        if (nvs_open("montre", NVS_READONLY, &handle) == ESP_OK) {
+            nvs_get_u8(handle, "bat_source", &value);
+            nvs_close(handle);
+        }
+        return value == 1 ? batterie::Source::TENSION : batterie::Source::JAUGE;
+    }
+
+    static void saveBatterySource(batterie::Source source)
+    {
+        nvs_handle_t handle = 0;
+        if (nvs_open("montre", NVS_READWRITE, &handle) == ESP_OK) {
+            nvs_set_u8(handle, "bat_source", source == batterie::Source::TENSION ? 1 : 0);
+            nvs_commit(handle);
+            nvs_close(handle);
+        }
+    }
+
+    // Remise à zéro de la jauge (dans la tâche de surveillance, seule à lire la puce
+    // en continu). Seul REG17 bit 2 est touché (mis à 1 puis à 0), comme le fait XPowersLib
+    // (writeGaugeData) ; le modèle de batterie de la puce n'est pas réécrit.
+    void resetGauge()
+    {
+        if (pmu_device == nullptr) {
+            ESP_LOGW(TAG, "Nouvelle batterie : AXP2101 absent, jauge non remise à zéro");
+            return;
+        }
+        uint8_t r17 = 0, r18 = 0, a4 = 0;
+        pmuRegisterRead(0, 0x17, &r17, 1);
+        pmuRegisterRead(0, 0x18, &r18, 1);
+        pmuRegisterRead(0, 0xA4, &a4, 1);
+        ESP_LOGI(TAG, "Nouvelle batterie : avant REG17=%02x REG18=%02x (jauge %s) jauge=%d %%",
+                 r17, r18, (r18 & 0x08) ? "active" : "arrêtée", a4);
+        pmu_i2c_error.store(ESP_OK);
+        _pmu.setRegisterBit(XPOWERS_AXP2101_RESET_FUEL_GAUGE, 2);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        _pmu.clrRegisterBit(XPOWERS_AXP2101_RESET_FUEL_GAUGE, 2);
+        const esp_err_t err = pmu_i2c_error.load();
+        vTaskDelay(pdMS_TO_TICKS(200));
+        pmuRegisterRead(0, 0x17, &r17, 1);
+        pmuRegisterRead(0, 0xA4, &a4, 1);
+        ESP_LOGI(TAG, "Nouvelle batterie : jauge remise à zéro (%s), après REG17=%02x jauge=%d %%",
+                 esp_err_to_name(err), r17, a4);
+        pmu_i2c_error.store(ESP_OK);
+    }
+
     static bool loadFastCharge()
     {
         nvs_handle_t handle = 0;
@@ -508,6 +580,11 @@ private:
                         _battery_error_streak = 0;
                     }
                 }
+            }
+
+            if (_new_battery_requested.exchange(false)) {
+                resetGauge();
+                _estimateur.nouvelle_batterie();
             }
 
             const esp_err_t battery_result = readBattery(next);
@@ -704,6 +781,14 @@ private:
                      charge_regs[0], charge_regs[1], charge_regs[2], charge_regs[3],
                      (charge_regs[2] & 0x0F) * 25, fast ? "rapide 400 mA" : "200 mA");
         }
+        {
+            // État de la jauge (lecture seule) : REG18 bit 3 = jauge active.
+            uint8_t r18 = 0;
+            if (pmuRegisterRead(0, 0x18, &r18, 1) == 0) {
+                ESP_LOGI(TAG, "AXP2101 REG18 = %02x (jauge %s)", r18, (r18 & 0x08) ? "active" : "arrêtée");
+            }
+            pmu_i2c_error.store(ESP_OK);
+        }
         ESP_LOGI(TAG, "AXP2101 is online");
         return ESP_OK;
     }
@@ -755,6 +840,33 @@ private:
         snapshot.battery_voltage_mv = static_cast<int>(_pmu.getBattVoltage());
         if (pmu_i2c_error.load() != ESP_OK) {
             snapshot.battery_voltage_mv = -1;
+        }
+
+        // Pourcentage juste (jauge de la puce ou tension).
+        batterie::Mesure m;
+        m.t_ms = esp_timer_get_time() / 1000;
+        m.mv = snapshot.battery_voltage_mv;
+        m.jauge = percent;
+        m.usb = snapshot.vbus_present;
+        m.en_charge = snapshot.charging;
+        m.etat_charge = snapshot.charger_status;
+        m.charge_rapide = _fast_charge.load();
+        m.ecran_allume = _display_on.load();
+        const batterie::Resultat r = _estimateur.mettre_a_jour(m);
+        snapshot.battery_gauge_percent = percent;
+        snapshot.battery_voltage_percent = r.pourcent_tension;
+        snapshot.battery_rest_mv = r.mv_repos;
+        snapshot.battery_source = r.source == batterie::Source::TENSION ? 1 : 0;
+        if (r.pourcent >= 0) {
+            snapshot.battery_percent = r.pourcent;
+        }
+        _gauge_good.store(_estimateur.controles_bons());
+        _gauge_bad.store(_estimateur.controles_mauvais());
+        if (r.changement_source) {
+            saveBatterySource(r.source);
+            ESP_LOGI(TAG, "Pourcentage de la batterie : %s (jauge %d %%, tension %d %%, %d mV au repos)",
+                     r.source == batterie::Source::TENSION ? "selon la tension" : "jauge de la puce",
+                     percent, r.pourcent_tension, r.mv_repos);
         }
         return ESP_OK;
     }
@@ -945,6 +1057,12 @@ private:
     portMUX_TYPE _snapshot_lock = portMUX_INITIALIZER_UNLOCKED;
     Snapshot _snapshot = {};
     std::atomic<bool> _fast_charge{false};
+
+    batterie::Estimateur _estimateur;
+    std::atomic<bool> _display_on{true};
+    std::atomic<bool> _new_battery_requested{false};
+    std::atomic<int> _gauge_good{0};
+    std::atomic<int> _gauge_bad{0};
 };
 
 Monitor &monitor()
@@ -1003,6 +1121,21 @@ esp_err_t set_fast_charge(bool fast)
 bool fast_charge()
 {
     return monitor().fastCharge();
+}
+
+void set_display_on(bool on)
+{
+    monitor().setDisplayOn(on);
+}
+
+esp_err_t new_battery()
+{
+    return monitor().newBattery();
+}
+
+void gauge_checks(int &good, int &bad)
+{
+    monitor().gaugeChecks(good, bad);
 }
 
 } // namespace brookesia::system_status

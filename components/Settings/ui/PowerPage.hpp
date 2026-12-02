@@ -33,6 +33,12 @@ private:
     lv_obj_t *charge_value = nullptr;
     lv_obj_t *present_value = nullptr;
     lv_obj_t *voltage_value = nullptr;
+
+    lv_obj_t *gauge_value = nullptr;
+    lv_obj_t *voltage_percent_value = nullptr;
+    lv_obj_t *source_value = nullptr;
+    lv_obj_t *new_battery_label = nullptr;
+    bool new_battery_confirm = false;
     lv_obj_t *wifi_value = nullptr;
     lv_obj_t *rssi_value = nullptr;
     lv_timer_t *refresh_timer = nullptr;

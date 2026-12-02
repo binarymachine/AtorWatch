@@ -170,6 +170,20 @@ bool veille_poignet_actif();
 void veille_couper_aldo2(bool couper);      // essai : couper l'alimentation de l'écran en veille
 void veille_essai_legere(uint32_t secondes); // débogage : veille légère forcée même sur USB
 uint32_t veille_reveils();                  // nombre de rallumages depuis le démarrage
+// Réveil par l'écran, écran éteint (NVS « montre » / « reveil_mode »).
+// 0 = double appui (par défaut), 1 = simple appui (comme avant), 2 = jamais (boutons seuls).
+uint8_t reveil_mode();
+void definir_reveil_mode(uint8_t mode);
+struct ReveilsJour {
+    uint32_t bouton = 0;                    // rallumages par PWR ou BOOT aujourd'hui
+    uint32_t ecran = 0;                     // rallumages par l'écran aujourd'hui
+    uint32_t ignores = 0;                   // contacts ignorés écran éteint (pull, manche…)
+};
+ReveilsJour veille_reveils_jour();
+// Débogage : doigt virtuel écran éteint ; durées en ms : contact, pause, contact… ; dx : glissement.
+bool veille_contact_virtuel(const uint32_t *durees_ms, int nombre, int32_t dx);
+void veille_journal_batterie();             // écrit tout de suite la ligne « Batterie : … » au journal
+void veille_historique_batterie();          // mesures des dernières 24 h (une toutes les 5 min)
 
 /* --- Débogage par le port série (montre_debug.cpp) --- */
 void debug_demarrer(lv_display_t *display);

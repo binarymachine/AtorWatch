@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "system_status.cpp"
+    SRCS "system_status.cpp" "batterie_calcul.cpp"
     INCLUDE_DIRS "include"
     REQUIRES
         brookesia_core
@@ -9,6 +9,7 @@ idf_component_register(
         esp_netif
         esp_wifi
         nvs_flash
+        esp_timer
         cube32esp__xpowerslib
 )
 

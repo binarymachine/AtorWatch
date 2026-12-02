@@ -34,6 +34,11 @@ namespace esp_brookesia::apps
     {
         ESP_UTILS_LOGD("DisplayPage Run");
         lv_obj_clean(lv_scr_act());
+        if (reveils_timer != nullptr) {
+            lv_timer_delete(reveils_timer);
+            reveils_timer = nullptr;
+        }
+        reveils_label = nullptr;
 
         page_root = settings_ui::create_page(lv_scr_act());
         settings_ui::create_header(page_root, "Display", [](lv_event_t *e) {
@@ -99,6 +104,8 @@ namespace esp_brookesia::apps
     {
         constexpr uint32_t DELAIS_S[] = {5, 10, 15, 30, 60, 300, 0};
         constexpr const char *DELAIS_TEXTE = "5 secondes\n10 secondes\n15 secondes\n30 secondes\n1 minute\n5 minutes\nJamais";
+        // Réveil par l'écran (même ordre que montre::reveil::Mode).
+        constexpr const char *REVEIL_TEXTE = "Double appui\nSimple appui\nJamais (boutons seuls)";
 
         lv_obj_t *watch_row(lv_obj_t *list, lv_style_t &row_style, const char *text)
         {
@@ -153,6 +160,54 @@ namespace esp_brookesia::apps
             }
         }, LV_EVENT_VALUE_CHANGED, nullptr);
 
+        // Réveil par l'écran (double appui par défaut) et réveils du jour.
+        lv_obj_t *row3 = watch_row(list1, style_list_btn, "Réveil par l\u2019écran");
+        lv_obj_set_height(row3, settings_ui::ROW_HEIGHT + 40);
+        lv_obj_align(lv_obj_get_child(row3, 0), LV_ALIGN_TOP_LEFT, 0, 4);
+        lv_obj_t *dd3 = lv_dropdown_create(row3);
+        lv_dropdown_set_options(dd3, REVEIL_TEXTE);
+        lv_obj_set_width(dd3, lv_pct(100));
+        lv_obj_align(dd3, LV_ALIGN_BOTTOM_MID, 0, -2);
+        lv_obj_set_style_text_font(dd3, &montserrat_fr_22, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(dd3, lv_color_hex(0x343438), LV_PART_MAIN);
+        lv_obj_set_style_text_color(dd3, lv_color_hex(settings_ui::COLOR_PRIMARY_TEXT), LV_PART_MAIN);
+        lv_obj_set_style_border_width(dd3, 0, LV_PART_MAIN);
+        lv_obj_set_style_text_font(dd3, &lv_font_montserrat_22, LV_PART_INDICATOR);
+        lv_obj_set_style_text_font(lv_dropdown_get_list(dd3), &montserrat_fr_22, LV_PART_MAIN);
+        lv_dropdown_set_selected(dd3, montre::reveil_mode());
+        lv_obj_add_event_cb(dd3, [](lv_event_t *e) {
+            lv_obj_t *target = static_cast<lv_obj_t *>(lv_event_get_target(e));
+            montre::definir_reveil_mode(static_cast<uint8_t>(lv_dropdown_get_selected(target)));
+        }, LV_EVENT_VALUE_CHANGED, nullptr);
+
+        lv_obj_t *row4 = watch_row(list1, style_list_btn, "Réveils aujourd\u2019hui");
+        lv_obj_set_height(row4, settings_ui::ROW_HEIGHT + 30);
+        lv_obj_align(lv_obj_get_child(row4, 0), LV_ALIGN_TOP_LEFT, 0, 4);
+        reveils_label = lv_label_create(row4);
+        lv_obj_set_width(reveils_label, lv_pct(100));
+        lv_label_set_long_mode(reveils_label, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_font(reveils_label, &montserrat_fr_22, LV_PART_MAIN);
+        lv_obj_set_style_text_color(reveils_label, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), LV_PART_MAIN);
+        lv_obj_align(reveils_label, LV_ALIGN_BOTTOM_LEFT, 0, -6);
+        refresh_reveils();
+        reveils_timer = lv_timer_create([](lv_timer_t *t) {
+            auto *page = static_cast<DisplayPage *>(lv_timer_get_user_data(t));
+            if (page != nullptr) {
+                page->refresh_reveils();
+            }
+        }, 1000, this);
+    }
+
+    void DisplayPage::refresh_reveils()
+    {
+        if (reveils_label == nullptr) {
+            return;
+        }
+        const montre::ReveilsJour r = montre::veille_reveils_jour();
+        const unsigned long total = static_cast<unsigned long>(r.bouton + r.ecran);
+        lv_label_set_text_fmt(reveils_label, "%lu : boutons %lu, écran %lu (ignorés %lu)", total,
+                              static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
+                              static_cast<unsigned long>(r.ignores));
     }
 
     void DisplayPage::event_handler_cb(lv_event_t *e)
@@ -180,6 +235,11 @@ namespace esp_brookesia::apps
     bool DisplayPage::close()
     {
         ESP_UTILS_LOGD("DisplayPage Close");
+        if (reveils_timer != nullptr) {
+            lv_timer_delete(reveils_timer);
+            reveils_timer = nullptr;
+        }
+        reveils_label = nullptr;
         if (page_root != nullptr)
         {
             lv_obj_del(page_root);

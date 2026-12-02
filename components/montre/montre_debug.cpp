@@ -14,6 +14,10 @@
  *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
  *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
  *   ator mode -1|0|1  écran de départ, compagnon ou autre mode d'Ator
+ *   reveil [double|simple|jamais]   Réveil par l'écran, réveils du jour
+ *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
+ *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
+ *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
  * Un autre composant peut ajouter ses commandes (debug_ajouter_commande).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -279,12 +283,26 @@ void etat()
            veille_ecran_allume() ? "allume" : "eteint", page == 0 ? "heure" : (page == -1 ? "applis" : "?"),
            nom_style, static_cast<unsigned long>(extinction_s()),
            static_cast<unsigned long>(veille_reveils()));
+    {
+        // Réveil par l'écran et réveils du jour.
+        static const char *const MODES[] = {"double", "simple", "jamais"};
+        const ReveilsJour r = veille_reveils_jour();
+        const uint8_t m = reveil_mode();
+        printf("ETAT reveil=%s reveils_jour boutons=%lu ecran=%lu ignores=%lu\n", m < 3 ? MODES[m] : "?",
+               static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
+               static_cast<unsigned long>(r.ignores));
+    }
     printf("ETAT heure=%s source=%d (0 aucune, 1 RTC, 2 Internet, 3 USB)\n", heure, temps_source());
     if (ok) {
         printf("ETAT batterie valide=%d presente=%d pourcent=%d tension=%dmV usb=%d etat_charge=%u etat_alim=%u recharge_rapide=%d\n",
                s.battery_valid, s.battery_present, s.battery_percent, s.battery_voltage_mv, s.vbus_present,
                s.charger_status, static_cast<unsigned>(s.battery_power_state),
                brookesia::system_status::fast_charge() ? 1 : 0);
+        int bons = 0, mauvais = 0;
+        brookesia::system_status::gauge_checks(bons, mauvais);
+        printf("ETAT jauge=%d tension_pourcent=%d tension_repos=%dmV source=%s controles_bons=%d controles_mauvais=%d\n",
+               s.battery_gauge_percent, s.battery_voltage_percent, s.battery_rest_mv,
+               s.battery_source == 1 ? "tension" : "jauge", bons, mauvais);
         printf("ETAT wifi actif=%d connecte=%d rssi=%d\n", s.wifi_enabled, s.wifi_connected, s.wifi_rssi);
     } else {
         printf("ETAT batterie indisponible\n");
@@ -396,7 +414,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -416,6 +434,52 @@ void executer(char *ligne)
     } else if (est("batterie")) {
         avec_lvgl([] { cadran_afficher(); cadran_detail_batterie(); });
         printf("OK batterie\n");
+    } else if (est("reveil")) {
+
+        if (arg_est("double")) {
+            definir_reveil_mode(0);
+        } else if (arg_est("simple")) {
+            definir_reveil_mode(1);
+        } else if (arg_est("jamais")) {
+            definir_reveil_mode(2);
+        }
+        static const char *const MODES[] = {"double", "simple", "jamais"};
+        const ReveilsJour r = veille_reveils_jour();
+        const uint8_t m = reveil_mode();
+        printf("OK reveil %s ; reveils du jour : boutons %lu, ecran %lu, contacts ignores %lu ; ecran %s\n",
+               m < 3 ? MODES[m] : "?", static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
+               static_cast<unsigned long>(r.ignores), veille_ecran_allume() ? "allume" : "eteint");
+    } else if ((est("contact") || est("contact_glisse")) && arg != nullptr) {
+        // Doigt virtuel lu par la tâche de veille (écran éteint seulement).
+        uint32_t d[7] = {};
+        int n = 0;
+        int32_t dx = 0;
+        if (est("contact_glisse")) {
+            int ms = 0, g = 0;
+            if (std::sscanf(arg, "%d %d", &ms, &g) == 2 && ms > 0) {
+                d[0] = static_cast<uint32_t>(ms);
+                n = 1;
+                dx = g;
+            }
+        } else {
+            int v[7] = {};
+            n = std::sscanf(arg, "%d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+            for (int i = 0; i < n; ++i) {
+                d[i] = v[i] > 0 ? static_cast<uint32_t>(v[i]) : 0;
+            }
+        }
+        if (veille_ecran_allume()) {
+            printf("ERREUR contact : écran allumé (commande « eteindre » d'abord)\n");
+        } else if (n >= 1 && veille_contact_virtuel(d, n, dx)) {
+            printf("OK contact (%d durées)\n", n);
+        } else {
+            printf("ERREUR contact : contact <ms> [<pause> <ms>…] ou contact_glisse <ms> <dx>\n");
+        }
+    } else if (est("batterie_journal")) {
+        veille_journal_batterie();
+        printf("OK batterie_journal\n");
+    } else if (est("batterie_hist")) {
+        veille_historique_batterie();
     } else if (est("eteindre")) {
         veille_eteindre();
         printf("OK eteindre\n");

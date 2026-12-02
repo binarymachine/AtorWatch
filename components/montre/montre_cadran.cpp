@@ -97,6 +97,7 @@ lv_obj_t *s_detail_titre = nullptr;
 lv_obj_t *s_detail_pourcent = nullptr;
 lv_obj_t *s_detail_tension = nullptr;
 lv_obj_t *s_detail_etat = nullptr;
+lv_obj_t *s_detail_source = nullptr;   // Jauge de la puce et pourcentage selon la tension
 lv_obj_t *s_detail_aide = nullptr;
 lv_timer_t *s_detail_minuteur = nullptr;
 
@@ -193,6 +194,9 @@ void appliquer_style()
         lv_obj_set_style_text_color(l, lv_color_hex(c.segment), LV_PART_MAIN);
     }
     lv_obj_set_style_text_color(s_detail_aide, lv_color_hex(c.texte), LV_PART_MAIN);
+    if (s_detail_source != nullptr) {
+        lv_obj_set_style_text_color(s_detail_source, lv_color_hex(c.texte), LV_PART_MAIN);
+    }
 }
 
 void montrer_barres_systeme(bool montrer)
@@ -297,6 +301,17 @@ void remplir_detail()
     }
     lv_label_set_text(s_detail_tension, ligne);
     lv_label_set_text(s_detail_etat, ok ? texte_etat(s) : "État inconnu");
+    // D'où vient le pourcentage affiché.
+    if (ok && s.battery_present && s.battery_gauge_percent >= 0 && s.battery_voltage_percent >= 0) {
+        if (s.battery_source == 1) {
+            std::snprintf(ligne, sizeof(ligne), "Selon la tension, puce %d %%", s.battery_gauge_percent);
+        } else {
+            std::snprintf(ligne, sizeof(ligne), "Jauge puce, tension %d %%", s.battery_voltage_percent);
+        }
+    } else {
+        ligne[0] = '\0';
+    }
+    lv_label_set_text(s_detail_source, ligne);
 }
 
 void sur_minuteur_detail(lv_timer_t *t)
@@ -422,7 +437,7 @@ void creer_detail()
 {
     s_detail = lv_obj_create(s_racine);
     lv_obj_remove_style_all(s_detail);
-    lv_obj_set_size(s_detail, 330, 290);
+    lv_obj_set_size(s_detail, 360, 330);
     lv_obj_center(s_detail);
     lv_obj_set_style_radius(s_detail, 26, LV_PART_MAIN);
     lv_obj_set_style_border_width(s_detail, 3, LV_PART_MAIN);
@@ -440,6 +455,8 @@ void creer_detail()
     lv_obj_align(s_detail_tension, LV_ALIGN_TOP_MID, 0, 124);
     s_detail_etat = label_texte(s_detail, &montserrat_fr_28);
     lv_obj_align(s_detail_etat, LV_ALIGN_TOP_MID, 0, 168);
+    s_detail_source = label_texte(s_detail, &montserrat_fr_22);
+    lv_obj_align(s_detail_source, LV_ALIGN_TOP_MID, 0, 216);
     s_detail_aide = label_texte(s_detail, &montserrat_fr_22);
     lv_label_set_text(s_detail_aide, "Touchez pour fermer");
     lv_obj_align(s_detail_aide, LV_ALIGN_BOTTOM_MID, 0, -22);

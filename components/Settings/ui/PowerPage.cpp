@@ -32,6 +32,18 @@ lv_obj_t *getValueLabel(lv_obj_t *row)
     return child_count > 0 ? lv_obj_get_child(row, static_cast<int32_t>(child_count - 1)) : nullptr;
 }
 
+// Ligne d'information avec la police à accents.
+lv_obj_t *addInfoRowFr(lv_obj_t *list, const char *name, const char *value, lv_style_t &style)
+{
+    lv_obj_t *row = settings_ui::add_info_row(list, nullptr, name, value, style);
+    const uint32_t n = lv_obj_get_child_count(row);
+    if (n >= 2) {
+        lv_obj_set_style_text_font(lv_obj_get_child(row, static_cast<int32_t>(n - 2)), &montserrat_fr_22, LV_PART_MAIN);
+        lv_obj_set_style_text_font(lv_obj_get_child(row, static_cast<int32_t>(n - 1)), &montserrat_fr_22, LV_PART_MAIN);
+    }
+    return row;
+}
+
 const char *chargeStateText(const brookesia::system_status::Snapshot &snapshot)
 {
     if (!snapshot.battery_present) {
@@ -147,6 +159,52 @@ bool PowerPage::run()
         }, LV_EVENT_VALUE_CHANGED, nullptr);
     }
 
+    // Les deux pourcentages, la source du pourcentage affiché (« Level ») et le
+    // bouton « Nouvelle batterie » (deux appuis : le premier demande de confirmer).
+    gauge_value = getValueLabel(addInfoRowFr(list, "Jauge de la puce", "--", style_row));
+    voltage_percent_value = getValueLabel(addInfoRowFr(list, "Selon la tension", "--", style_row));
+    source_value = getValueLabel(addInfoRowFr(list, "Affiché selon", "--", style_row));
+    {
+        lv_obj_t *row = lv_obj_create(list);
+        lv_obj_add_style(row, &style_row, LV_PART_MAIN);
+        lv_obj_set_size(row, lv_pct(100), settings_ui::ROW_HEIGHT + 90);
+        lv_obj_set_style_pad_hor(row, 20, LV_PART_MAIN);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *btn = lv_button_create(row);
+        lv_obj_set_size(btn, lv_pct(100), 56);
+        lv_obj_align(btn, LV_ALIGN_TOP_MID, 0, 6);
+        lv_obj_set_style_bg_color(btn, lv_color_hex(0x343438), LV_PART_MAIN);
+        lv_obj_set_style_shadow_width(btn, 0, LV_PART_MAIN);
+        new_battery_label = lv_label_create(btn);
+        lv_label_set_text(new_battery_label, "Nouvelle batterie");
+        lv_obj_set_style_text_font(new_battery_label, &montserrat_fr_22, LV_PART_MAIN);
+        lv_obj_set_style_text_color(new_battery_label, lv_color_hex(settings_ui::COLOR_ACCENT), LV_PART_MAIN);
+        lv_obj_center(new_battery_label);
+        lv_obj_t *hint = lv_label_create(row);
+        lv_label_set_text(hint, "Après un changement de batterie : jauge remise à zéro, pourcentage selon la tension");
+        lv_obj_set_width(hint, lv_pct(100));
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_font(hint, &montserrat_fr_22, LV_PART_MAIN);
+        lv_obj_set_style_text_color(hint, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), LV_PART_MAIN);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 0, -6);
+        new_battery_confirm = false;
+        lv_obj_add_event_cb(btn, [](lv_event_t *e) {
+            auto *page = static_cast<PowerPage *>(lv_event_get_user_data(e));
+            if (page == nullptr || page->new_battery_label == nullptr) {
+                return;
+            }
+            if (!page->new_battery_confirm) {
+                page->new_battery_confirm = true;
+                lv_label_set_text(page->new_battery_label, "Confirmer ?");
+                return;
+            }
+            page->new_battery_confirm = false;
+            brookesia::system_status::new_battery();
+            lv_label_set_text(page->new_battery_label, "Fait : selon la tension");
+        }, LV_EVENT_CLICKED, this);
+    }
+
     settings_ui::add_section(list, "Network", style_section);
     wifi_value = getValueLabel(
         settings_ui::add_info_row(list, nullptr, "Wi-Fi", "Disconnected", style_row)
@@ -183,6 +241,10 @@ bool PowerPage::close()
         charge_value = nullptr;
         present_value = nullptr;
         voltage_value = nullptr;
+        gauge_value = nullptr;
+        voltage_percent_value = nullptr;
+        source_value = nullptr;
+        new_battery_label = nullptr;
         wifi_value = nullptr;
         rssi_value = nullptr;
         settings_ui::reset_list_styles(style_list, style_row, style_section, style_pressed);
@@ -235,6 +297,24 @@ void PowerPage::refreshValues()
         } else {
             lv_label_set_text(voltage_value, "--");
         }
+    }
+
+
+    if (gauge_value != nullptr && voltage_percent_value != nullptr && source_value != nullptr) {
+        const bool ok = snapshot.battery_valid && snapshot.battery_present;
+        if (ok && snapshot.battery_gauge_percent >= 0) {
+            lv_label_set_text_fmt(gauge_value, "%d %%", snapshot.battery_gauge_percent);
+        } else {
+            lv_label_set_text(gauge_value, "--");
+        }
+        if (ok && snapshot.battery_voltage_percent >= 0) {
+            const int c = (snapshot.battery_rest_mv + 5) / 10;
+            lv_label_set_text_fmt(voltage_percent_value, "%d %% (%d,%02d V)", snapshot.battery_voltage_percent,
+                                  c / 100, c % 100);
+        } else {
+            lv_label_set_text(voltage_percent_value, "--");
+        }
+        lv_label_set_text(source_value, !ok ? "--" : (snapshot.battery_source == 1 ? "la tension" : "la jauge"));
     }
 
     if (!snapshot.wifi_enabled) {
