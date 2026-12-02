@@ -106,6 +106,24 @@ namespace esp_brookesia::apps
         constexpr const char *DELAIS_TEXTE = "5 secondes\n10 secondes\n15 secondes\n30 secondes\n1 minute\n5 minutes\nJamais";
         // Réveil par l'écran (même ordre que montre::reveil::Mode).
         constexpr const char *REVEIL_TEXTE = "Double appui\nSimple appui\nJamais (boutons seuls)";
+        // Sommeil profond après ce délai écran éteint (0 = jamais).
+        constexpr uint32_t SOMMEIL_MIN[] = {30, 60, 120, 240, 0};
+        constexpr const char *SOMMEIL_TEXTE = "30 minutes\n1 heure\n2 heures\n4 heures\nJamais";
+
+        lv_obj_t *watch_dropdown(lv_obj_t *row, const char *options)
+        {
+            lv_obj_t *dd = lv_dropdown_create(row);
+            lv_dropdown_set_options(dd, options);
+            lv_obj_set_width(dd, lv_pct(100));
+            lv_obj_align(dd, LV_ALIGN_BOTTOM_MID, 0, -2);
+            lv_obj_set_style_text_font(dd, &montserrat_fr_22, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(dd, lv_color_hex(0x343438), LV_PART_MAIN);
+            lv_obj_set_style_text_color(dd, lv_color_hex(settings_ui::COLOR_PRIMARY_TEXT), LV_PART_MAIN);
+            lv_obj_set_style_border_width(dd, 0, LV_PART_MAIN);
+            lv_obj_set_style_text_font(dd, &lv_font_montserrat_22, LV_PART_INDICATOR);
+            lv_obj_set_style_text_font(lv_dropdown_get_list(dd), &montserrat_fr_22, LV_PART_MAIN);
+            return dd;
+        }
 
         lv_obj_t *watch_row(lv_obj_t *list, lv_style_t &row_style, const char *text)
         {
@@ -178,6 +196,38 @@ namespace esp_brookesia::apps
         lv_obj_add_event_cb(dd3, [](lv_event_t *e) {
             lv_obj_t *target = static_cast<lv_obj_t *>(lv_event_get_target(e));
             montre::definir_reveil_mode(static_cast<uint8_t>(lv_dropdown_get_selected(target)));
+        }, LV_EVENT_VALUE_CHANGED, nullptr);
+
+        // Sommeil profond (2 h par défaut) et heure par Internet chaque nuit (arrêt par défaut).
+        lv_obj_t *row5 = watch_row(list1, style_list_btn, "Sommeil profond après");
+        lv_obj_set_height(row5, settings_ui::ROW_HEIGHT + 40);
+        lv_obj_align(lv_obj_get_child(row5, 0), LV_ALIGN_TOP_LEFT, 0, 4);
+        lv_obj_t *dd5 = watch_dropdown(row5, SOMMEIL_TEXTE);
+        const uint32_t sommeil = montre::sommeil_profond_min();
+        for (uint32_t i = 0; i < sizeof(SOMMEIL_MIN) / sizeof(SOMMEIL_MIN[0]); ++i) {
+            if (SOMMEIL_MIN[i] == sommeil) {
+                lv_dropdown_set_selected(dd5, i);
+            }
+        }
+        lv_obj_add_event_cb(dd5, [](lv_event_t *e) {
+            lv_obj_t *target = static_cast<lv_obj_t *>(lv_event_get_target(e));
+            const uint32_t i = lv_dropdown_get_selected(target);
+            if (i < sizeof(SOMMEIL_MIN) / sizeof(SOMMEIL_MIN[0])) {
+                montre::definir_sommeil_profond_min(SOMMEIL_MIN[i]);
+            }
+        }, LV_EVENT_VALUE_CHANGED, nullptr);
+
+        lv_obj_t *row6 = watch_row(list1, style_list_btn, "Heure par Internet\nchaque nuit (4 h)");
+        lv_obj_set_height(row6, settings_ui::ROW_HEIGHT + 30);
+        lv_obj_t *sw6 = lv_switch_create(row6);
+        lv_obj_align(sw6, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_obj_set_style_bg_color(sw6, lv_color_hex(settings_ui::COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+        if (montre::heure_internet_jour()) {
+            lv_obj_add_state(sw6, LV_STATE_CHECKED);
+        }
+        lv_obj_add_event_cb(sw6, [](lv_event_t *e) {
+            lv_obj_t *target = static_cast<lv_obj_t *>(lv_event_get_target(e));
+            montre::definir_heure_internet_jour(lv_obj_has_state(target, LV_STATE_CHECKED));
         }, LV_EVENT_VALUE_CHANGED, nullptr);
 
         lv_obj_t *row4 = watch_row(list1, style_list_btn, "Réveils aujourd\u2019hui");

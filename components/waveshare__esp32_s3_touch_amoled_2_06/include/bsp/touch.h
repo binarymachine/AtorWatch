@@ -33,6 +33,10 @@ esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t
 /* Contrôleur tactile créé par bsp_display_start (NULL avant). */
 esp_lcd_touch_handle_t bsp_touch_get_handle(void);
 
+/* Contrôleur tactile en hibernation (avant le sommeil profond ; il n'en sort
+ * que par sa broche RESET, ce que fait le démarrage suivant). */
+esp_err_t bsp_touch_hiberner(void);
+
 #ifdef __cplusplus
 }
 #endif

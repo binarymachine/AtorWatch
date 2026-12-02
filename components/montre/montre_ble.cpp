@@ -242,6 +242,11 @@ void ble_arreter()
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
 }
 
+bool ble_actif()
+{
+    return s_actif.load();
+}
+
 bool ble_connecte()
 {
     return s_actif.load() && s_connecte.load();

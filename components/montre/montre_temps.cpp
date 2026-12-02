@@ -29,6 +29,7 @@ constexpr char FUSEAU_PARIS[] = "CET-1CEST,M3.5.0,M10.5.0/3";
 pcf85063a_dev_t s_rtc = {};
 bool s_rtc_ok = false;
 std::atomic<int> s_source{0};
+std::atomic<int> s_nb_synchro{0};   //
 
 bool ouvrir_rtc()
 {
@@ -102,6 +103,7 @@ void temps_sntp_synchronise()
     setenv("TZ", FUSEAU_PARIS, 1);
     tzset();
     s_source.store(2);
+    s_nb_synchro.fetch_add(1);
 
     const time_t maintenant = time(nullptr);
     struct tm t = {};
@@ -131,6 +133,11 @@ void temps_sntp_synchronise()
 bool temps_valide()
 {
     return s_source.load() != 0 || time(nullptr) > 1735689600; // après le 01/01/2025
+}
+
+int temps_nb_synchro()
+{
+    return s_nb_synchro.load();
 }
 
 int temps_source()

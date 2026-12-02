@@ -215,6 +215,8 @@ bool install_app(Phone *phone, systems::base::App *app, const char *name)
 extern "C" void app_main(void)
 {
     ESP_UTILS_LOGI("Starting ESP32-S3-Touch-AMOLED-2.06 default firmware");
+    // Broches gardées pendant un sommeil profond rendues, cause du réveil notée.
+    montre::veille_demarrage();
 
     bsp_display_cfg_t display_config = {
         .lvgl_port_cfg = LVGL_PORT_INIT_CONFIG(),
@@ -280,7 +282,12 @@ extern "C" void app_main(void)
         // Codec et amplificateur fermés tant qu'aucune appli ne joue
         // (les applis audio le rouvrent elles-mêmes par bsp_extra_codec_set_fs).
         bsp_extra_codec_dev_stop();
+        // Canaux I2S arrêtés et codecs en sommeil (le canal I2S ouvert au démarrage
+        // empêchait toute veille légère du processeur).
+        bsp_audio_sommeil();
     }
+    // Capteur de mouvement arrêté (rien ne s'en sert).
+    bsp_imu_sommeil();
 
     // Wi-Fi initialization and the large SPIFFS font read must not run under
     // the installation lock: otherwise they freeze the loading spinner.

@@ -17,8 +17,8 @@ moteur directement sur un module OBD Bluetooth.
 
 Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
 (Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
-Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Ces fichiers n'ont pas encore été essayés sur une
-montre après compilation.
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.0** (02/12/2026) : batterie qui tient
+enfin écran éteint, réveil par double appui du premier coup, sommeil profond, cadrans sur fond noir.
 
 ## À quoi sert le projet
 
@@ -71,10 +71,13 @@ pour choisir ; le choix est gardé après un redémarrage) :
 | **Minimal** | **Mixte** | **Grand numérique** | **Classique, en cadran principal** |
 | <img src="captures/cadrans/5-minimal.png" width="160"> | <img src="captures/cadrans/6-mixte.png" width="160"> | <img src="captures/cadrans/7-grand-numerique.png" width="160"> | <img src="captures/cadrans/classique-principal.png" width="160"> |
 
-1. **Noir** (par défaut, le plus économe sur un écran AMOLED) et 2. **LCD gris-vert** : chiffres à segments,
+Depuis la version 2.0, **tous les cadrans sont sur fond noir pur** (sur un écran AMOLED, un point noir est
+éteint et ne consomme rien).
+
+1. **Noir** (par défaut) et 2. **LCD gris-vert** (chiffres gris-vert sur noir) : chiffres à segments,
    seulement les segments allumés.
 3. **Classique** : 60 index, aiguilles blanches, trotteuse orange, jour en haut, date à 3 h.
-4. **Sport** : fond bleu nuit, trotteuse rouge, compteur de batterie (toucher le compteur ouvre le détail).
+4. **Sport** : cercle bleu, trotteuse rouge, compteur de batterie (toucher le compteur ouvre le détail).
 5. **Minimal** : quatre traits, deux aiguilles fines.
 6. **Mixte** : aiguilles et heure en chiffres à segments dans une fenêtre en bas.
 7. **Grand numérique** : heures blanches, minutes orange, en très grands chiffres.
@@ -87,17 +90,33 @@ Sur le cadran :
 
 **Heure** : fuseau de Paris (heure d'été et d'hiver automatiques). Au démarrage, l'heure est relue dans
 l'horloge RTC de la montre ; dès que le Wi-Fi est connecté (Settings › WLAN), elle est remise à l'heure par
-Internet (`pool.ntp.org`). Sans Wi-Fi, l'outil USB met la montre à l'heure de l'ordinateur.
+Internet (`pool.ntp.org`). Sans Wi-Fi, l'outil USB met la montre à l'heure de l'ordinateur. Avec le réglage
+**Heure par Internet chaque nuit** (arrêt par défaut), la montre dont le Wi-Fi est coupé l'allume vers 4 h,
+30 s au plus, se connecte au réseau déjà enregistré, se remet à l'heure et le recoupe (le réglage Wi-Fi ne
+change pas).
 
 **Économies de batterie** : l'écran s'éteint après le délai réglé (10 secondes par défaut) ou par **PWR** ;
 il se rallume par **PWR**, **BOOT** ou un **double appui** sur l'écran, toujours sur le cadran. Écran éteint et
-sur batterie seulement, le processeur passe en veille légère. Le circuit audio reste fermé tant qu'aucune application ne
-joue de son.
+sur batterie seulement, le processeur passe en veille légère. Le son (canaux I2S, codec, micros, ampli) dort tant
+qu'aucune application ne joue de son ; le capteur de mouvement est arrêté (rien ne s'en sert).
+Après **2 heures** écran éteint sur batterie (réglable), la montre passe en **sommeil profond** : elle se
+réveille par **PWR** ou **BOOT** et redémarre en 3 s environ, écran allumé, à l'heure (horloge RTC).
+Pas de sommeil profond pendant la charge, ni pendant que le compagnon d'Ator ou AtorSpeed utilise le Bluetooth.
+
+**Autonomie (version 2.0)** : avant, la veille légère ne se faisait jamais (le canal I2S du son, ouvert au
+démarrage, gardait un verrou de gestion d'énergie, et la tâche de l'interface tournait toutes les 1 à 2 ms
+écran éteint). Mesuré le 02/12 avec la version 1 : environ **50 mA écran éteint** (une batterie de 350 mAh vide
+en 7 h environ). Avec la version 2.0, la montre passe **87 % du temps en veille légère** écran éteint (mesuré),
+avec environ une sortie de veille par seconde ; la consommation réelle sur batterie n'est pas encore mesurée
+(voir « Limites connues »). Couper aussi l'alimentation de l'écran écran éteint aurait retardé le rallumage
+de 340 ms : elle n'est coupée qu'en sommeil profond.
 
 **Réglages ajoutés** (en français) :
 
 - Settings › Display › **Montre** : **Extinction de l'écran** (5 s, 10 s, 15 s, 30 s, 1 min, 5 min, Jamais),
-  **Réveil par l'écran** (Double appui, Simple appui, Jamais) et **Réveils aujourd'hui** ;
+  **Réveil par l'écran** (Double appui, Simple appui, Jamais), **Sommeil profond après** (30 minutes, 1 heure,
+  **2 heures** par défaut, 4 heures, Jamais), **Heure par Internet chaque nuit (4 h)** (arrêt par défaut) et
+  **Réveils aujourd'hui** ;
 - Settings › Power & Network › Battery : **Tension** de la batterie et **Recharge rapide** (400 mA au lieu de
   200 mA). **La recharge rapide ne convient qu'à une batterie d'au moins 400 mAh** ; sinon, laisser 200 mA.
   Aussi : **Jauge puce**, **Par tension**, **Source** et le bouton **Nouvelle batterie**.
@@ -107,10 +126,15 @@ frotte le rallumait sans cesse). Il faut deux appuis courts et nets au même end
 le 2e moins de 500 ms après le 1er. Un contact qui dure plus de 600 ms ou qui glisse est ignoré. Rallumé par
 l'écran sans vrai appui ensuite, l'écran se rééteint après 3 s. « Simple appui » garde l'ancien comportement,
 « Jamais » laisse seulement PWR et BOOT. Les réveils du jour (boutons, écran, contacts ignorés) sont comptés.
+Depuis la version 2.0, l'écran éteint n'est plus interrogé 10 fois par seconde : la broche d'interruption du
+contrôleur tactile réveille la montre, puis l'écran est lu toutes les 20 ms pendant le geste. Un appui très
+bref, déjà levé quand on lit l'écran, compte quand même : **deux appuis suffisent** (il en fallait parfois trois).
+Un contact qui dure (un pull) n'est relu que toutes les 250 ms jusqu'à ce qu'il se lève.
 
 **Batterie** : la jauge du circuit d'alimentation (AXP2101) peut se tromper, surtout avec une nouvelle batterie.
 La montre calcule aussi un pourcentage à partir de la tension (courbe d'une batterie LiPo 4,2 V au repos,
-corrigée en charge et écran allumé) et l'affiche à la place de la jauge quand, au repos, l'écart dépasse
+corrigée en charge et écran allumé ; 100 % à 4,16 V au repos, la tension d'une batterie pleine juste
+débranchée) et l'affiche à la place de la jauge quand, au repos, l'écart dépasse
 20 points ; elle revient à la jauge quand elle redevient cohérente. **Nouvelle batterie** remet la jauge à zéro
 (sans toucher à la tension de fin de charge ni au courant de charge). Le journal donne la tension et les deux
 pourcentages toutes les 5 minutes ; les dernières 24 h restent en mémoire (`batterie_hist`).
@@ -281,7 +305,12 @@ pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator 
 `atorspeed defaut` (3500 / 5000), `atorspeed amplitude <0-9000>` (volume du bip, non gardé),
 `atorspeed oublier` (oublie le module retenu) ; réveil et batterie : `reveil [double|simple|jamais]`,
 `contact 150 150 150` (double appui virtuel écran éteint), `contact 900` (contact long), `contact_glisse 300 150`,
-`batterie_journal`, `batterie_hist`. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
+`batterie_journal`, `batterie_hist` ; énergie : `pm` (verrous de gestion d'énergie, temps par mode), `veille`
+(part du temps en veille légère depuis la mesure précédente, sorties de veille par seconde, durée du dernier
+rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s>` (sommeil profond tout de suite,
+réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps), `wifi_jour [0|1|maintenant]`,
+`style_essai <n>|-1` (montre un cadran sans changer le choix gardé). Dans `suite`, `lire=<s>` attend en écrivant
+le journal. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
 `atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
@@ -331,8 +360,16 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 
 ## Limites connues
 
-- **Batterie** : une batterie LiPo de 350 mAh est maintenant posée ; la durée sur batterie n'est pas encore
-  mesurée, et le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
+- **Batterie** : une batterie LiPo de 350 mAh est posée. La consommation écran éteint de la version 2.0 n'est
+  pas encore mesurée sur batterie : le circuit d'alimentation (AXP2101) ne mesure pas le courant, il faut la
+  déduire de la baisse de la tension (journal toutes les 5 min, `batterie_hist`). Le pourcentage selon la
+  tension n'est qu'une estimation (à quelques points près).
+- **Sommeil profond** : seuls PWR et BOOT réveillent la montre. La broche d'interruption du tactile (GPIO38)
+  n'est pas une broche RTC de l'ESP32-S3 : elle ne peut pas réveiller d'un sommeil profond. Pas de mise à
+  l'heure de la nuit pendant le sommeil profond (l'horloge RTC garde l'heure).
+- **Réveil par double appui** : essayé avec le doigt virtuel et sur l'ordinateur (560 doubles appuis
+  simulés) ; le comportement de la broche d'interruption sous un vrai doigt reste à confirmer sur d'autres
+  montres.
 - **AtorSpeed** a été essayé sur route : un trajet de 60 km dans un Renault Scénic de 2013, avec un module OBD
   Bluetooth. Il ne marche qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un
   téléphone connecté au même module.

@@ -43,6 +43,7 @@ void face_maj(Face *face, bool heure_valide, int batterie_pourcent); // -1 = pas
 /* --- Réglages (gardés en NVS, espace « montre ») --- */
 Style style();
 void definir_style(Style style);            // appelé sous le verrou LVGL
+void essayer_style(Style style);            // Idem, sans le garder en NVS (outil USB)
 int cadran_styles_nombre();                 // nombre de cadrans proposés dans l'appli Cadrans
 const char *cadran_style_nom(Style style);
 lv_obj_t *cadran_apercu_creer(lv_obj_t *parent, Style style); // aperçu plein écran (heure réelle)
@@ -55,6 +56,7 @@ void temps_init();                          // fuseau + lecture de la RTC (avant
 void temps_sntp_synchronise();              // appelé quand le SNTP a mis l'heure à jour
 bool temps_valide();                        // vrai si l'heure est connue (RTC ou Internet)
 int temps_source();                         // 0 = aucune, 1 = RTC, 2 = Internet, 3 = câble USB
+int temps_nb_synchro();                     // Nombre d'heures reçues d'Internet depuis le démarrage
 void temps_definir(time_t secondes);        // débogage : heure donnée par le Mac (écrite dans la RTC)
 
 /* --- Cadran (montre_cadran.cpp) --- */
@@ -106,6 +108,7 @@ bool ator_decoder(const uint8_t *octets, size_t longueur, AtorMesures &m);
 bool ble_demarrer();                        // pile NimBLE + annonce « Montre Ator »
 void ble_arreter();                         // pile arrêtée complètement
 bool ble_connecte();
+bool ble_actif();                           // Pile Bluetooth du compagnon lancée
 void ble_ecran_change(int ecran);           // notifie ETAT
 
 /* --- AtorSpeed (montre_atorspeed.cpp : écran ; montre_obd.cpp : module OBD) --- */
@@ -184,6 +187,33 @@ ReveilsJour veille_reveils_jour();
 bool veille_contact_virtuel(const uint32_t *durees_ms, int nombre, int32_t dx);
 void veille_journal_batterie();             // écrit tout de suite la ligne « Batterie : … » au journal
 void veille_historique_batterie();          // mesures des dernières 24 h (une toutes les 5 min)
+// Sommeil profond, mise à l'heure de la nuit, état de la veille.
+void veille_demarrage();                    // tout au début d'app_main (broches gardées, cause du réveil)
+uint32_t sommeil_profond_min();             // NVS « montre » / « sommeil_min » : 30, 60, 120 (défaut), 240, 0 = jamais
+void definir_sommeil_profond_min(uint32_t minutes);
+bool heure_internet_jour();                 // NVS « montre » / « wifi_jour » : arrêt par défaut
+void definir_heure_internet_jour(bool actif);
+void veille_essai_profond(uint32_t secondes);   // débogage : sommeil profond tout de suite, minuterie
+void veille_wifi_jour_maintenant();         // débogage : mise à l'heure de la nuit tout de suite
+void veille_mesurer_maintenant();           // débogage : nouvelle période de mesure de la veille légère
+struct VeilleInfos {
+    int veille_pourcent = -1;               // part du temps en veille légère (depuis la mesure précédente)
+    float sorties_s = -1.0f;                // sorties de veille légère par seconde
+    uint32_t sommeil_min = 0;
+    bool wifi_jour = false;
+    bool wifi_jour_en_cours = false;
+    int32_t eteint_depuis_s = -1;           // -1 : écran allumé
+    uint32_t delai_allumage_ms = 0;         // durée du dernier rallumage
+    const char *derniere_cause = "";
+    const char *demarrage = "";
+    uint32_t sommeils_profonds = 0;
+    uint32_t veilles_total = 0;             // veilles légères depuis le démarrage
+    uint32_t veilles_refusees = 0;          // refusées (une source de réveil déjà active)
+    uint32_t veille_total_s = 0;            // temps total en veille légère depuis le démarrage
+    uint32_t fronts_tactile = 0;            // fronts de la broche INT du tactile vus écran éteint
+    int int_tactile = -1;                   // niveau de la broche INT maintenant (1 = repos)
+};
+VeilleInfos veille_infos();
 
 /* --- Débogage par le port série (montre_debug.cpp) --- */
 void debug_demarrer(lv_display_t *display);

@@ -20,6 +20,38 @@ void Detecteur::remettre_a_zero()
     _etat = Etat::REPOS;
 }
 
+Resultat Detecteur::lecture(uint32_t t_ms, bool contact, int32_t x, int32_t y, bool front, uint32_t t_front_ms)
+{
+    // Écart signé : un front noté juste avant la dernière lecture avec contact donne un écart négatif.
+    const int32_t ecart = static_cast<int32_t>(t_front_ms - _dernier_contact_ms);
+    const bool lever_annonce = _contact_vu && ecart <= static_cast<int32_t>(LEVER_ANNONCE_MS);
+    if (contact) {
+        _contact_vu = true;
+        _dernier_contact_ms = t_ms;
+        _xd = x;
+        _yd = y;
+        return echantillon(t_ms, true, x, y);
+    }
+    if (!front || lever_annonce || _mode == Mode::JAMAIS) {
+        return echantillon(t_ms, false, x, y);
+    }
+    // Appui trop bref pour la lecture : vu seulement par l'INT. On le rejoue (posé au front,
+    // levé maintenant), au même endroit que le 1er appui s'il y en a un.
+    int32_t px = _xd, py = _yd;
+    if (_etat == Etat::ENTRE) {
+        px = _x1;
+        py = _y1;
+    }
+    _contact_vu = true;
+    _dernier_contact_ms = t_front_ms;
+    const Resultat r1 = echantillon(t_front_ms, true, px, py);
+    if (r1 == Resultat::REVEIL) {
+        return r1;
+    }
+    const Resultat r2 = echantillon(t_ms, false, px, py);
+    return r2 != Resultat::RIEN ? r2 : r1;
+}
+
 bool Detecteur::interroger_vite() const
 {
     return _etat == Etat::APPUI1 || _etat == Etat::ENTRE || _etat == Etat::APPUI2;

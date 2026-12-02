@@ -76,6 +76,12 @@ esp_err_t connect_wifi(const wifi_config_t &config);
 /** Request a connection attempt using the currently stored STA configuration. */
 esp_err_t request_wifi_connect();
 
+/**
+ * Wi-Fi allumé un moment (mise à l'heure de la nuit) sans toucher au réglage Wi-Fi
+ * gardé en NVS ; false le recoupe si le réglage est sur arrêt.
+ */
+esp_err_t set_wifi_temporary(bool on);
+
 /** Allume ou coupe la sortie ALDO2 de l'AXP2101 (alimentation de l'écran). */
 esp_err_t set_display_power(bool on);
 

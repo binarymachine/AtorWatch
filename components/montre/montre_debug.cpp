@@ -18,6 +18,11 @@
  *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
  *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
  *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
+ *   pm | veille  verrous d'énergie ; part du temps en veille légère
+ *   sommeil [<min>]  sommeil profond après <min> écran éteint (0 = jamais)
+ *   essai_profond <s> sommeil profond tout de suite, réveil par la minuterie après <s> s
+ *   wifi_jour [0|1|maintenant]  heure par Internet chaque jour vers 4 h
+ *   style_essai <n>|-1  cadran n (0 à 6) montré sans être gardé ; -1 : celui gardé
  * Un autre composant peut ajouter ses commandes (debug_ajouter_commande).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -34,6 +39,8 @@
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_pm.h"
+#include "esp_timer.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -304,6 +311,14 @@ void etat()
                s.battery_gauge_percent, s.battery_voltage_percent, s.battery_rest_mv,
                s.battery_source == 1 ? "tension" : "jauge", bons, mauvais);
         printf("ETAT wifi actif=%d connecte=%d rssi=%d\n", s.wifi_enabled, s.wifi_connected, s.wifi_rssi);
+        // Veille légère, sommeil profond, mise à l'heure de la nuit.
+        const VeilleInfos v = veille_infos();
+        printf("ETAT veille legere=%d%% sorties_s=%.2f (depuis la mesure precedente) ecran_eteint_depuis=%lds "
+               "dernier_reveil=\"%s\" (%lu ms)\n", v.veille_pourcent, static_cast<double>(v.sorties_s),
+               static_cast<long>(v.eteint_depuis_s), v.derniere_cause, static_cast<unsigned long>(v.delai_allumage_ms));
+        printf("ETAT sommeil_profond=%lumin heure_internet_jour=%d (en cours %d) sommeils_profonds=%lu demarrage=\"%s\"\n",
+               static_cast<unsigned long>(v.sommeil_min), v.wifi_jour, v.wifi_jour_en_cours,
+               static_cast<unsigned long>(v.sommeils_profonds), v.demarrage);
     } else {
         printf("ETAT batterie indisponible\n");
     }
@@ -414,7 +429,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s>, wifi_jour [0|1|maintenant], redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -424,6 +439,12 @@ void executer(char *ligne)
         voulu = arg_est("lcd") ? Style::LCD : (arg_est("noir") ? Style::NOIR : static_cast<Style>(std::atoi(arg)));
         avec_lvgl([] { definir_style(voulu); });
         printf("OK style\n");
+    } else if (est("style_essai") && arg != nullptr) {
+        // Style montré sans être gardé (le choix de l'utilisateur n'est pas touché).
+        static Style essai;
+        essai = static_cast<Style>(std::atoi(arg) < 0 ? 255 : std::atoi(arg));   // -1 : style gardé
+        avec_lvgl([] { essayer_style(essai); });
+        printf("OK style_essai\n");
     } else if (est("page") && (arg_est("heure") || arg_est("applis"))) {
         if (arg_est("heure")) {
             avec_lvgl([] { cadran_page(0); });
@@ -504,6 +525,46 @@ void executer(char *ligne)
         }
     } else if (est("pmu")) {
         pmu();
+    } else if (est("pm")) {
+        // Verrous de gestion d'énergie (et temps par mode si CONFIG_PM_PROFILING).
+        esp_pm_dump_locks(stdout);
+    } else if (est("minuteries")) {
+        // Minuteries esp_timer (une minuterie rapide empêche la veille légère).
+        esp_timer_dump(stdout);
+    } else if (est("veille")) {
+        // Mesure de la veille légère depuis la mesure précédente (puis nouvelle période).
+        veille_mesurer_maintenant();
+        const VeilleInfos v = veille_infos();
+        printf("OK veille legere %d %% du temps, %.2f sorties/s ; dernier reveil \"%s\" en %lu ms ; "
+               "depuis le demarrage : %lu veilles, %lu refusees, %lu s ; tactile INT=%d fronts=%lu\n",
+               v.veille_pourcent, static_cast<double>(v.sorties_s), v.derniere_cause,
+               static_cast<unsigned long>(v.delai_allumage_ms), static_cast<unsigned long>(v.veilles_total),
+               static_cast<unsigned long>(v.veilles_refusees), static_cast<unsigned long>(v.veille_total_s),
+               v.int_tactile, static_cast<unsigned long>(v.fronts_tactile));
+    } else if (est("sommeil")) {
+        // Sommeil profond après <minutes> (0 = jamais).
+        if (arg != nullptr) {
+            definir_sommeil_profond_min(static_cast<uint32_t>(std::atoi(arg)));
+        }
+        printf("OK sommeil profond apres %lu min (0 = jamais)\n", static_cast<unsigned long>(sommeil_profond_min()));
+    } else if (est("essai_profond") && arg != nullptr) {
+        const int s = std::atoi(arg);
+        if (s >= 5 && s <= 3600) {
+            printf("OK essai_profond %d (l'USB va se couper ; reveil par la minuterie, PWR ou BOOT)\n", s);
+            fflush(stdout);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            veille_essai_profond(static_cast<uint32_t>(s));
+        } else {
+            printf("ERREUR essai_profond : 5 a 3600 secondes\n");
+        }
+    } else if (est("wifi_jour")) {
+        // « Heure par Internet chaque jour » ; « maintenant » : essai tout de suite.
+        if (arg_est("1") || arg_est("0")) {
+            definir_heure_internet_jour(arg_est("1"));
+        } else if (arg_est("maintenant")) {
+            veille_wifi_jour_maintenant();
+        }
+        printf("OK heure par Internet chaque jour : %d\n", heure_internet_jour() ? 1 : 0);
     } else if (est("toucher") && arg != nullptr) {
         int x = 0, y = 0, ms = 80;
         if (std::sscanf(arg, "%d %d %d", &x, &y, &ms) >= 2) {

@@ -13,6 +13,8 @@ set(EXCLUDE_COMPONENTS
     VibrationTest XiaozhiApp brookesia_app_calculator brookesia_app_squareline_demo draw
 )
 
+# Version du programme (description de l'image, « esptool image_info »).
+set(PROJECT_VER "2.0")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(esp32-s3-touch-amoled-2-06-brookesia)
 

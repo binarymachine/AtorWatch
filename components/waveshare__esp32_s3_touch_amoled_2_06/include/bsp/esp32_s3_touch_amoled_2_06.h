@@ -160,6 +160,30 @@ esp_err_t bsp_audio_init_voice_24k(void);
 esp_err_t bsp_audio_deinit(void);
 
 /**
+ * @brief Met le son en sommeil tant qu'aucune application ne joue.
+ *
+ * Arrête les deux canaux I2S (leur verrou de gestion d'énergie empêchait toute
+ * veille légère du processeur et l'horloge MCLK du codec tournait sans cesse),
+ * met l'ES8311 (haut-parleur) et l'ES7210 (micros) en sommeil par leurs registres et
+ * coupe l'amplificateur. esp_codec_dev rouvre tout au prochain son (esp_codec_dev_open).
+ * À n'appeler que lorsque les deux codecs sont fermés.
+ */
+esp_err_t bsp_audio_sommeil(void);
+
+/**
+ * @brief Capteur de mouvement QMI8658 (adresse 0x6B) arrêté : accéléromètre et
+ * gyroscope coupés, horloge interne arrêtée. Rien dans le programme ne s'en sert.
+ */
+esp_err_t bsp_imu_sommeil(void);
+
+/**
+ * @brief Remet la sortie ALDO2 de l'AXP2101 (alimentation de l'écran, DSI_PWR_EN),
+ * coupée pendant un sommeil profond. À appeler avant bsp_display_start. Ne touche à rien d'autre
+ * (lecture du registre 90h, bit 1 mis à 1 seulement s'il manque).
+ */
+esp_err_t bsp_alim_ecran_remettre(void);
+
+/**
  * @brief Initialize speaker codec device
  *
  * @return Pointer to codec device handle or NULL when error occurred

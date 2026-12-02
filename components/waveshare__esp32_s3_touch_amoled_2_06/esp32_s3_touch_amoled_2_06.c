@@ -860,3 +860,136 @@ esp_lcd_touch_handle_t bsp_touch_get_handle(void)
 {
     return tp;
 }
+
+/**************************************************************************************************
+ *
+ * Sommeil du son, du capteur de mouvement et du tactile
+ *
+ **************************************************************************************************/
+static esp_err_t bsp_ecrire_registres(const audio_codec_ctrl_if_t *ctrl, const uint8_t (*regs)[2], size_t nb)
+{
+    if (ctrl == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t ret = ESP_OK;
+    for (size_t i = 0; i < nb; ++i) {
+        int reg = regs[i][0];
+        uint8_t val = regs[i][1];
+        if (ctrl->write_reg(ctrl, reg, 1, &val, 1) != 0) {
+            ret = ESP_FAIL;
+        }
+    }
+    return ret;
+}
+
+esp_err_t bsp_audio_sommeil(void)
+{
+    esp_err_t ret = ESP_OK;
+    /* Canaux I2S arrêtés (ESP_ERR_INVALID_STATE : déjà arrêté, sans message d'erreur). */
+    const esp_log_level_t niveau_i2s = esp_log_level_get("i2s_common");
+    esp_log_level_set("i2s_common", ESP_LOG_NONE);
+    if (i2s_tx_chan != NULL) {
+        esp_err_t err = i2s_channel_disable(i2s_tx_chan);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+            ret = err;
+        }
+    }
+    if (i2s_rx_chan != NULL) {
+        esp_err_t err = i2s_channel_disable(i2s_rx_chan);
+        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+            ret = err;
+        }
+    }
+    esp_log_level_set("i2s_common", niveau_i2s);
+    /* Amplificateur coupé. */
+    gpio_set_level(BSP_POWER_AMP_IO, 0);
+    /* ES8311 : même suite de registres que es8311_suspend() d'esp_codec_dev. */
+    static const uint8_t ES8311_SOMMEIL[][2] = {
+        {0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00}, {0x0D, 0xFA},
+        {0x15, 0x00}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F}, {0x01, 0x30}, {0x01, 0x00},
+        {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00},
+    };
+    esp_err_t err = bsp_ecrire_registres(speaker_ctrl_if, ES8311_SOMMEIL,
+                                         sizeof(ES8311_SOMMEIL) / sizeof(ES8311_SOMMEIL[0]));
+    if (err != ESP_OK) {
+        ret = err;
+    }
+    /* ES7210 : même suite que es7210_stop() d'esp_codec_dev (micros et horloges coupés). */
+    static const uint8_t ES7210_SOMMEIL[][2] = {
+        {0x47, 0xFF}, {0x48, 0xFF}, {0x49, 0xFF}, {0x4A, 0xFF}, {0x4B, 0xFF}, {0x4C, 0xFF},
+        {0x40, 0xC0}, {0x01, 0x7F}, {0x06, 0x07},
+    };
+    err = bsp_ecrire_registres(microphone_ctrl_if, ES7210_SOMMEIL,
+                               sizeof(ES7210_SOMMEIL) / sizeof(ES7210_SOMMEIL[0]));
+    if (err != ESP_OK) {
+        ret = err;
+    }
+    ESP_LOGI(TAG, "Son en sommeil (I2S arrêté, ES8311 et ES7210 en veille, ampli coupé) : %s", esp_err_to_name(ret));
+    return ret;
+}
+
+esp_err_t bsp_imu_sommeil(void)
+{
+    ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "I2C");
+    i2c_master_dev_handle_t dev = NULL;
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = 0x6B,
+        .scl_speed_hz = 100000,
+    };
+    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_handle, &cfg, &dev), TAG, "QMI8658");
+    uint8_t id = 0;
+    uint8_t reg = 0x00;   /* WHO_AM_I = 0x05 */
+    esp_err_t ret = i2c_master_transmit_receive(dev, &reg, 1, &id, 1, 100);
+    if (ret == ESP_OK && id == 0x05) {
+        const uint8_t ctrl7[2] = {0x08, 0x00};   /* CTRL7 : accéléromètre et gyroscope coupés */
+        ret = i2c_master_transmit(dev, ctrl7, 2, 100);
+        uint8_t ctrl1 = 0;
+        reg = 0x02;
+        if (ret == ESP_OK) {
+            ret = i2c_master_transmit_receive(dev, &reg, 1, &ctrl1, 1, 100);
+        }
+        if (ret == ESP_OK) {
+            const uint8_t w[2] = {0x02, (uint8_t)(ctrl1 | 0x01)};   /* CTRL1 bit 0 : horloge interne arrêtée */
+            ret = i2c_master_transmit(dev, w, 2, 100);
+        }
+        ESP_LOGI(TAG, "Capteur de mouvement QMI8658 arrêté : %s", esp_err_to_name(ret));
+    } else {
+        ESP_LOGW(TAG, "QMI8658 introuvable (%s, id %02x)", esp_err_to_name(ret), id);
+        if (ret == ESP_OK) {
+            ret = ESP_ERR_NOT_FOUND;
+        }
+    }
+    i2c_master_bus_rm_device(dev);
+    return ret;
+}
+
+esp_err_t bsp_alim_ecran_remettre(void)
+{
+    ESP_RETURN_ON_ERROR(bsp_i2c_init(), TAG, "I2C");
+    i2c_master_dev_handle_t dev = NULL;
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = 0x34,   /* AXP2101 */
+        .scl_speed_hz = 100000,
+    };
+    ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(i2c_handle, &cfg, &dev), TAG, "AXP2101");
+    uint8_t reg = 0x90;   /* LDO ON/OFF control 0 : bit 1 = ALDO2 */
+    uint8_t val = 0;
+    esp_err_t ret = i2c_master_transmit_receive(dev, &reg, 1, &val, 1, 100);
+    if (ret == ESP_OK && (val & 0x02) == 0) {
+        const uint8_t w[2] = {0x90, (uint8_t)(val | 0x02)};
+        ret = i2c_master_transmit(dev, w, 2, 100);
+        ESP_LOGI(TAG, "ALDO2 (alimentation de l'écran) remise : %s", esp_err_to_name(ret));
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    i2c_master_bus_rm_device(dev);
+    return ret;
+}
+
+esp_err_t bsp_touch_hiberner(void)
+{
+    ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_STATE, TAG, "Touch not initialized");
+    /* FT3168 : registre ID_G_PMODE (0xA5) = 0x03, hibernation. */
+    return esp_lcd_panel_io_tx_param(tp->io, 0xA5, (uint8_t[]){0x03}, 1);
+}

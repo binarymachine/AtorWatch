@@ -427,6 +427,29 @@ public:
     void setDisplayOn(bool on)
     {
         _display_on.store(on);
+        // Écran éteint, une lecture toutes les 5 s (au lieu de 1 s) ; rallumé, lecture
+        // tout de suite (la tâche attend sur sa notification).
+        const TaskHandle_t task = _task.load();
+        if (on && task != nullptr) {
+            xTaskNotifyGive(task);
+        }
+    }
+
+    // Wi-Fi allumé pour un moment (mise à l'heure de la nuit) sans changer le réglage
+    // Wi-Fi gardé en NVS.
+    esp_err_t setWifiTemporary(bool on)
+    {
+        _wifi_temporary.store(on);
+        const TaskHandle_t task = _task.load();
+        if (task != nullptr) {
+            xTaskNotifyGive(task);
+        }
+        return _running.load() ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
+
+    bool wifiWanted() const
+    {
+        return _wifi_enabled.load() || _wifi_temporary.load();
     }
 
     esp_err_t newBattery()
@@ -522,7 +545,7 @@ private:
             switch (event_id) {
             case WIFI_EVENT_STA_START:
                 monitor->_wifi_started.store(true);
-                if (monitor->_wifi_enabled.load()) {
+                if (monitor->wifiWanted()) {
                     monitor->_wifi_reconnect_requested.store(true);
                 }
                 break;
@@ -532,7 +555,7 @@ private:
                 break;
             case WIFI_EVENT_STA_DISCONNECTED:
                 monitor->_wifi_event_connected.store(false);
-                if (monitor->_wifi_enabled.load() &&
+                if (monitor->wifiWanted() &&
                         !monitor->_manual_wifi_configuration.load()) {
                     monitor->_wifi_reconnect_requested.store(true);
                 }
@@ -634,7 +657,8 @@ private:
                 // by the UI APIs. This prevents a stale monitor iteration from
                 // overwriting a freshly toggled switch or new STA config.
                 next.wifi_enabled = _wifi_enabled.load();
-                if (next.wifi_enabled && !_wifi_started.load()) {
+                const bool wifi_wanted = wifiWanted();   // Réglage ou Wi-Fi de la nuit
+                if (wifi_wanted && !_wifi_started.load()) {
                     const esp_err_t wifi_start_result = applyWifiEnabledState(true);
                     if (wifi_start_result != ESP_OK && _last_wifi_start_error != wifi_start_result) {
                         ESP_LOGW(
@@ -644,7 +668,7 @@ private:
                         );
                     }
                     _last_wifi_start_error = wifi_start_result;
-                } else if (!next.wifi_enabled && _wifi_started.load()) {
+                } else if (!wifi_wanted && _wifi_started.load()) {
                     const esp_err_t wifi_stop_result = applyWifiEnabledState(false);
                     if (wifi_stop_result != ESP_OK && _last_wifi_start_error != wifi_stop_result) {
                         ESP_LOGW(
@@ -676,7 +700,10 @@ private:
 
             updateStatusBar(next);
             if (_running.load()) {
-                vTaskDelay(pdMS_TO_TICKS(_refresh_period_ms));
+                // Écran éteint, une lecture toutes les 5 s (moins de réveils du processeur).
+                const uint32_t period_ms = _display_on.load() || wifiWanted() ? _refresh_period_ms
+                                                                              : std::max<uint32_t>(_refresh_period_ms, 5000);
+                ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(period_ms));
             }
         }
 
@@ -947,7 +974,7 @@ private:
 
     void serviceWifiReconnect()
     {
-        if (!_wifi_enabled.load() || !_wifi_started.load() ||
+        if (!wifiWanted() || !_wifi_started.load() ||
                 _manual_wifi_configuration.load() ||
                 !_wifi_reconnect_requested.exchange(false)) {
             return;
@@ -1040,6 +1067,7 @@ private:
     SemaphoreHandle_t _api_mutex = nullptr;
     SemaphoreHandle_t _wifi_mutex = nullptr;
     std::atomic<TaskHandle_t> _task = nullptr;
+    std::atomic<bool> _wifi_temporary = false;   //
     std::atomic<bool> _running = false;
     std::atomic<bool> _wifi_enabled = false;
     std::atomic<bool> _wifi_started = false;
@@ -1101,6 +1129,11 @@ esp_err_t connect_wifi(const wifi_config_t &config)
 esp_err_t request_wifi_connect()
 {
     return monitor().requestWifiConnect();
+}
+
+esp_err_t set_wifi_temporary(bool on)
+{
+    return monitor().setWifiTemporary(on);
 }
 
 esp_err_t set_display_power(bool on)

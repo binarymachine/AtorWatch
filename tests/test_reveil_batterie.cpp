@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <cstdio>
+#include <algorithm>
 #include <vector>
 
 #include "../components/montre/reveil_ecran.hpp"
@@ -131,10 +132,142 @@ static void essais_reveil()
     VERIFIER(reconnus == total, "appuis de 150 ms : toujours reconnus");
 }
 
+// Réveil par la broche INT du tactile. Le contrôleur annonce un contact par un front INT
+// toutes les `scan` ms tant que le doigt est posé (premier front au plus `scan` ms après la pose),
+// plus une annonce de lever. La tâche se réveille `latence` ms après un front, lit le tactile, puis
+// relit toutes les 20 ms pendant un geste (250 ms pendant un contact long). Sans front ni geste :
+// aucune lecture.
+static void rejouer_int(Mode mode, const std::vector<Contact> &contacts, uint32_t duree, int &reveils, int &ignores,
+                        uint32_t scan = 12, uint32_t latence = 4, uint32_t decalage = 0)
+{
+    Detecteur d;
+    d.configurer(mode);
+    reveils = 0;
+    ignores = 0;
+    // Fronts INT
+    std::vector<uint32_t> fronts;
+    for (const Contact &c : contacts) {
+        for (uint32_t t = c.debut + (decalage % scan); t < c.fin; t += scan) {
+            fronts.push_back(t);
+        }
+        fronts.push_back(c.fin + 2);   // annonce du lever
+    }
+    std::sort(fronts.begin(), fronts.end());
+    size_t i_front = 0;
+    uint32_t prochaine = 0xFFFFFFFF;  // prochaine lecture prévue (geste en cours)
+    uint32_t t = 0;
+    while (t < duree) {
+        // Prochain réveil : front INT (si la tâche l'écoute) ou lecture prévue.
+        uint32_t reveil = prochaine;
+        bool par_front = false;
+        if (!d.attend_lever() && i_front < fronts.size() && fronts[i_front] + latence < reveil) {
+            reveil = fronts[i_front] + latence;
+            par_front = true;
+        }
+        if (reveil == 0xFFFFFFFF || reveil >= duree) {
+            break;
+        }
+        t = reveil;
+        bool front = false;
+        uint32_t t_front = 0;
+        while (i_front < fronts.size() && fronts[i_front] <= t) {
+            front = true;
+            t_front = fronts[i_front++];
+        }
+        if (d.attend_lever()) {
+            front = false;   // fronts ignorés pendant un contact long
+        }
+        (void)par_front;
+        bool contact = false;
+        int32_t x = 0, y = 0;
+        for (const Contact &c : contacts) {
+            if (t >= c.debut && t < c.fin) {
+                contact = true;
+                const int32_t span = static_cast<int32_t>(c.fin - c.debut);
+                const int32_t k = static_cast<int32_t>(t - c.debut);
+                x = c.x0 + (c.x1 - c.x0) * k / span;
+                y = c.y0 + (c.y1 - c.y0) * k / span;
+            }
+        }
+        const Resultat r = d.lecture(t, contact, x, y, front, t_front);
+        if (r == Resultat::REVEIL) {
+            ++reveils;
+            d.remettre_a_zero();
+        } else if (r == Resultat::IGNORE) {
+            ++ignores;
+        }
+        if (d.interroger_vite()) {
+            prochaine = t + 20;
+        } else if (d.attend_lever()) {
+            prochaine = t + 250;
+        } else {
+            prochaine = 0xFFFFFFFF;
+        }
+    }
+}
+
+static void essais_reveil_int()
+{
+    int rv = 0, ig = 0;
+    // Doubles appuis de 30 à 300 ms, écarts de 60 à 450 ms, à tous les décalages du balayage :
+    // tous reconnus du premier coup (plus de 3e appui).
+    int total = 0, reconnus = 0;
+    for (uint32_t appui = 30; appui <= 300; appui += 30) {
+        for (uint32_t ecart = 60; ecart <= 450; ecart += 30) {
+            for (uint32_t dec = 0; dec < 12; dec += 3) {
+                rejouer_int(Mode::DOUBLE, {{1000, 1000 + appui, 200, 250, 200, 250},
+                                           {1000 + appui + ecart, 1000 + 2 * appui + ecart, 205, 255, 205, 255}},
+                            4000, rv, ig, 12, 4, dec);
+                reconnus += rv == 1 ? 1 : 0;
+                ++total;
+            }
+        }
+    }
+    std::printf("INT : doubles appuis reconnus du premier coup : %d sur %d\n", reconnus, total);
+    VERIFIER(reconnus == total, "INT : tous les doubles appuis reconnus du premier coup");
+
+    // Appuis très brefs (15 ms), vus seulement par l'INT (lecture trop tardive : 25 ms).
+    rejouer_int(Mode::DOUBLE, {{1000, 1015, 200, 250, 200, 250}, {1200, 1215, 200, 250, 200, 250}}, 3000, rv, ig, 12, 25);
+    VERIFIER(rv == 1, "INT : double appui de 15 ms reconnu");
+
+    // Un seul appui (avec son annonce de lever) : pas de réveil.
+    for (uint32_t appui = 20; appui <= 300; appui += 20) {
+        rejouer_int(Mode::DOUBLE, {{1000, 1000 + appui, 200, 250, 200, 250}}, 4000, rv, ig);
+        if (rv != 0) {
+            std::printf("  appui seul de %u ms : réveil\n", appui);
+        }
+        VERIFIER(rv == 0, "INT : un appui seul ne rallume pas");
+    }
+    // Pull qui frotte : contacts longs et glissés.
+    std::vector<Contact> pull;
+    for (int i = 0; i < 20; ++i) {
+        pull.push_back({100 + static_cast<uint32_t>(i) * 1500, 1000 + static_cast<uint32_t>(i) * 1500, 100, 250, 260, 260});
+    }
+    rejouer_int(Mode::DOUBLE, pull, 32000, rv, ig);
+    VERIFIER(rv == 0, "INT : pull qui glisse, jamais rallumé");
+    rejouer_int(Mode::DOUBLE, {{100, 20100, 200, 250, 205, 252}}, 25000, rv, ig);
+    VERIFIER(rv == 0, "INT : contact posé 20 s, jamais rallumé");
+    // Contact long puis double appui net : reconnu.
+    rejouer_int(Mode::DOUBLE, {{100, 2100, 200, 250, 200, 250}, {3000, 3100, 200, 250, 200, 250},
+                               {3250, 3350, 200, 250, 200, 250}}, 6000, rv, ig);
+    VERIFIER(rv == 1, "INT : double appui après un contact long");
+    // Simple appui : un appui de 15 ms suffit ; Jamais : rien.
+    rejouer_int(Mode::SIMPLE, {{1000, 1015, 200, 250, 200, 250}}, 3000, rv, ig, 12, 25);
+    VERIFIER(rv == 1, "INT : simple appui bref reconnu");
+    rejouer_int(Mode::JAMAIS, {{1000, 1100, 200, 250, 200, 250}, {1250, 1350, 200, 250, 200, 250}}, 3000, rv, ig);
+    VERIFIER(rv == 0, "INT : mode Jamais, rien");
+}
+
 static void essais_batterie()
 {
     VERIFIER(bat::pourcent_tension(4250) == 100, "4,25 V = 100 %");
     VERIFIER(bat::pourcent_tension(4200) == 100, "4,20 V = 100 %");
+    // Pleine au repos (4,15 à 4,17 V) = 100 % ou presque.
+    VERIFIER(bat::pourcent_tension(4160) == 100, "4,16 V = 100 %");
+    VERIFIER(bat::pourcent_tension(4170) == 100, "4,17 V = 100 %");
+    VERIFIER(bat::pourcent_tension(4150) >= 98, "4,15 V : 98 % au moins");
+    VERIFIER(bat::pourcent_tension(4135) == 95, "4,135 V = 95 %");
+    VERIFIER(bat::pourcent_tension(4110) == 90, "4,11 V = 90 % (inchangé)");
     VERIFIER(bat::pourcent_tension(3840) == 50, "3,84 V = 50 %");
     VERIFIER(bat::pourcent_tension(3300) == 0, "3,30 V = 0 %");
     VERIFIER(bat::pourcent_tension(3000) == 0, "3,00 V = 0 %");
@@ -235,11 +368,37 @@ static void essais_batterie()
         rr = e3.mettre_a_jour(mm);
         VERIFIER(rr.pourcent == 100, "fin de charge : 100 %");
     }
+
+    // Débranchée pleine, la tension se repose vers 4,15 V : l'affichage reste à 100 % ou presque.
+    {
+        bat::Estimateur e4(bat::Source::TENSION);
+        bat::Mesure mm;
+        mm.usb = true;
+        mm.etat_charge = 4;
+        mm.mv = 4190;
+        bat::Resultat rr;
+        for (int i = 0; i < 30; ++i) {
+            mm.t_ms = i * 1000;
+            rr = e4.mettre_a_jour(mm);
+        }
+        mm.usb = false;
+        mm.etat_charge = 0;
+        int mini = 100;
+        for (int i = 0; i < 300; ++i) {   // 5 min à 5 s : 4,165 V puis 4,150 V
+            mm.t_ms = 30000 + i * 5000;
+            mm.mv = i < 100 ? 4165 : 4150;
+            rr = e4.mettre_a_jour(mm);
+            mini = rr.pourcent < mini ? rr.pourcent : mini;
+        }
+        std::printf("Débranchée pleine, affiché au plus bas %d %%\n", mini);
+        VERIFIER(mini >= 98, "débranchée pleine : 98 % au moins");
+    }
 }
 
 int main()
 {
     essais_reveil();
+    essais_reveil_int();
     essais_batterie();
     std::printf("%d essais, %d échec(s)\n", s_essais, s_echecs);
     return s_echecs == 0 ? 0 : 1;

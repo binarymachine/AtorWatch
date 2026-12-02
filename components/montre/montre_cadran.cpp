@@ -54,14 +54,17 @@ struct StyleCadran {
     Couleurs couleurs;
 };
 constexpr StyleCadran STYLES[] = {
-    {"Noir", {0x000000, 0xE6E6E6, 0x161616, 0x8A8A8A, 0x1C1C1C}},
-    {"LCD gris-vert", {0xA3AD8F, 0x1E2418, 0x939D80, 0x3A4232, 0xB3BC9F}},
+    // Tous les cadrans sur fond noir pur (écran AMOLED : un point noir est éteint) ;
+    // le détail de la batterie aussi (fond noir, bord de la couleur des chiffres). LCD : chiffres
+    // gris-vert sur noir.
+    {"Noir", {0x000000, 0xE6E6E6, 0x161616, 0x8A8A8A, 0x000000}},
+    {"LCD gris-vert", {0x000000, 0xA3AD8F, 0x161A12, 0x7C8570, 0x000000}},
     // Cinq cadrans de plus (dessin dans montre_faces.cpp)
-    {"Classique", {0x000000, 0xFFFFFF, 0x161616, 0x8A8A8A, 0x1C1C1C}},
-    {"Sport", {0x0A1A30, 0xFFFFFF, 0x1A2A40, 0x8FA0B8, 0x16294A}},
-    {"Minimal", {0x000000, 0xE6E6E6, 0x161616, 0x8A8A8A, 0x1C1C1C}},
-    {"Mixte", {0x000000, 0xFFFFFF, 0x161616, 0x8A8A8A, 0x1C1C1C}},
-    {"Grand numérique", {0x000000, 0xF5F5F5, 0x161616, 0x8A8A8A, 0x1C1C1C}},
+    {"Classique", {0x000000, 0xFFFFFF, 0x161616, 0x8A8A8A, 0x000000}},
+    {"Sport", {0x000000, 0xFFFFFF, 0x1A2A40, 0x8FA0B8, 0x000000}},
+    {"Minimal", {0x000000, 0xE6E6E6, 0x161616, 0x8A8A8A, 0x000000}},
+    {"Mixte", {0x000000, 0xFFFFFF, 0x161616, 0x8A8A8A, 0x000000}},
+    {"Grand numérique", {0x000000, 0xF5F5F5, 0x161616, 0x8A8A8A, 0x000000}},
 };
 constexpr int NB_STYLES = sizeof(STYLES) / sizeof(STYLES[0]);
 
@@ -469,6 +472,20 @@ Style style()
 {
     lire_style();
     return s_style;
+}
+
+void essayer_style(Style style)
+{
+    // Style affiché sans être gardé en NVS ; un numéro hors liste
+    // remet le style gardé.
+    if (static_cast<int>(style) >= NB_STYLES) {
+        s_style_lu = false;
+        lire_style();
+    } else {
+        lire_style();
+        s_style = style;
+    }
+    appliquer_style();
 }
 
 void definir_style(Style style)

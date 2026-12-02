@@ -186,8 +186,9 @@ void construire_classique(Face *f)
 
 void construire_sport(Face *f)
 {
-    lv_obj_set_style_bg_color(f->fond, lv_color_hex(0x0A1A30), LV_PART_MAIN);
-    lv_obj_t *cercle = rond(f->fond, 380, 0x0A1A30, 2, 0x2E4D7A);
+    // Fond noir (bleu nuit 0x0A1A30 avant) ; le cercle bleu reste.
+    lv_obj_set_style_bg_color(f->fond, lv_color_black(), LV_PART_MAIN);
+    lv_obj_t *cercle = rond(f->fond, 380, 0x000000, 2, 0x2E4D7A);
     lv_obj_set_style_bg_opa(cercle, LV_OPA_TRANSP, LV_PART_MAIN);
     for (int i = 0; i < 12; ++i) {
         if (i % 3 != 0) {
@@ -248,7 +249,7 @@ void construire_mixte(Face *f)
     lv_obj_remove_style_all(fenetre);
     lv_obj_set_size(fenetre, 160, 50);
     lv_obj_align(fenetre, LV_ALIGN_CENTER, 0, 87);
-    lv_obj_set_style_bg_color(fenetre, lv_color_hex(0x141414), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(fenetre, lv_color_black(), LV_PART_MAIN);   // 0x141414 avant
     lv_obj_set_style_bg_opa(fenetre, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(fenetre, 2, LV_PART_MAIN);
     lv_obj_set_style_border_color(fenetre, lv_color_hex(0x3A3A3A), LV_PART_MAIN);
@@ -286,7 +287,8 @@ Face *face_creer(lv_obj_t *parent, Style style)
     lv_obj_remove_flag(f->fond, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(f->fond, LV_OBJ_FLAG_EVENT_BUBBLE);
     switch (style) {
-    case Style::LCD: construire_numerique(f, 0xA3AD8F, 0x1E2418, 0x939D80); break;
+    // LCD sur fond noir (gris-vert 0xA3AD8F avant), chiffres de la couleur de l'ancien fond.
+    case Style::LCD: construire_numerique(f, 0x000000, 0xA3AD8F, 0x161A12); break;
     case Style::CLASSIQUE: construire_classique(f); break;
     case Style::SPORT: construire_sport(f); break;
     case Style::MINIMAL: construire_minimal(f); break;

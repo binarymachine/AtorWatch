@@ -7,6 +7,7 @@ Exemples (avec le Python d'ESP-IDF, qui a pyserial) :
   sh tools/montre.sh mettre_a_l_heure  # heure du Mac -> montre (et sa RTC)
   sh tools/montre.sh "style lcd"
   sh tools/montre.sh suite batterie capture=b.png   # plusieurs commandes d'un coup
+  sh tools/montre.sh suite eteindre lire=3 veille     # lire=N : attendre N s en écrivant le journal
   sh tools/montre.sh journal 20        # lit le journal pendant 20 s
   sh tools/montre.sh demarrage 30      # redémarre la montre et lit le journal 30 s
 
@@ -122,6 +123,14 @@ def main():
                     capture(s, c.split("=", 1)[1])
                 elif c.startswith("pause="):
                     time.sleep(float(c.split("=", 1)[1]))
+                elif c.startswith("lire="):
+                    # Comme pause=, mais en écrivant le journal reçu pendant l'attente
+                    fin = time.time() + float(c.split("=", 1)[1])
+                    while time.time() < fin:
+                        d = s.read(4096)
+                        if d:
+                            sys.stdout.write(d.decode("utf-8", "replace"))
+                            sys.stdout.flush()
                 else:
                     print(commande(s, c, 0.8))
         elif sys.argv[1] == "capture":

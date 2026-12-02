@@ -19,10 +19,13 @@ struct Point {
 
 // Courbe habituelle d'une cellule LiPo 4,2 V au repos (après quelques minutes sans courant),
 // à température ambiante. Entre deux points : ligne droite.
+// Une batterie pleine (chargée à 4,20 V) se repose entre 4,15 et 4,17 V dès qu'elle
+// est débranchée : 100 % à 4,16 V au repos (4,20 V avant ; débranchée pleine, la montre affichait
+// 97 puis 95 %). Le haut de la courbe est resserré : 95 % à 4,135 V, 90 % à 4,11 V (inchangé).
 constexpr Point COURBE[] = {
     {3300, 0},  {3610, 5},  {3690, 10}, {3710, 15}, {3730, 20}, {3750, 25}, {3770, 30},
     {3790, 35}, {3800, 40}, {3820, 45}, {3840, 50}, {3850, 55}, {3870, 60}, {3910, 65},
-    {3950, 70}, {3980, 75}, {4020, 80}, {4080, 85}, {4110, 90}, {4150, 95}, {4200, 100},
+    {3950, 70}, {3980, 75}, {4020, 80}, {4080, 85}, {4110, 90}, {4135, 95}, {4160, 100},
 };
 constexpr int NB_POINTS = sizeof(COURBE) / sizeof(COURBE[0]);
 

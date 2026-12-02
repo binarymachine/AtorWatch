@@ -105,6 +105,10 @@ CONFIG_FATFS_FS_LOCK=16
 # décidée par components/montre/montre_veille.cpp).
 CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+# Profilage de la gestion d'énergie (part du temps en veille légère écrite au
+# journal de la batterie) et des minuteries esp_timer (commande « minuteries » de l'outil USB).
+CONFIG_PM_PROFILING=y
+CONFIG_ESP_TIMER_PROFILING=y
 
 # Bluetooth basse consommation (NimBLE, périphérique seul) pour le
 # compagnon Ator ; la pile n'est démarrée que pendant que l'écran Ator est ouvert.

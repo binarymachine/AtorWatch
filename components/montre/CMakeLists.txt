@@ -28,6 +28,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_usb_serial_jtag
         esp_pm
+        esp_wifi
         esp_timer
         lwip
         nvs_flash
