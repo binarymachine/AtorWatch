@@ -74,7 +74,8 @@ constexpr int HISTORIQUE_TAILLE = 288;            // 24 h à raison d'une mesure
 constexpr gpio_num_t GPIO_TACTILE_INT = GPIO_NUM_38;
 constexpr uint32_t PERIODE_CONTACT_LONG_MS = 250; // contact qui dure (pull) : relu lentement
 constexpr uint32_t PERIODE_BOUTON_TENU_MS = 100;  // bouton encore enfoncé
-constexpr uint32_t ATTENTE_MAX_MS = 60000;        // au moins une fois par minute (sommeil profond, 4 h)
+constexpr uint32_t ATTENTE_MAX_MS = 5000;         // toutes les 5 s au plus : câble USB branché vu vite
+                                                  // (veille légère interdite), sommeil profond, 4 h
 constexpr uint32_t SOMMEIL_DEFAUT_MIN = 120;      // sommeil profond après 2 h (0 = jamais)
 constexpr int HEURE_WIFI_JOUR = 4;                // mise à l'heure par Internet vers 4 h
 constexpr uint32_t WIFI_JOUR_MAX_MS = 30000;      // Wi-Fi allumé 30 s au plus
