@@ -17,8 +17,11 @@ moteur directement sur un module OBD Bluetooth.
 
 Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
 (Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
-Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.0** (02/12/2026) : batterie qui tient
-enfin écran éteint, réveil par double appui du premier coup, sommeil profond, cadrans sur fond noir.
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.1** (02/12/2026) : économies écran éteint
+en plus (broches de l'écran et du son tenues pendant la veille, sorties inutilisées du circuit d'alimentation
+coupées, tactile en veille tout de suite) et historique de la batterie gardé pendant le sommeil profond.
+Version 2.0 : batterie qui tient enfin écran éteint, réveil par double appui du premier coup, sommeil profond,
+cadrans sur fond noir.
 
 ## À quoi sert le projet
 
@@ -310,8 +313,15 @@ pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator 
 rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s>` (sommeil profond tout de suite,
 réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps), `wifi_jour [0|1|maintenant]`,
 `style_essai <n>|-1` (montre un cadran sans changer le choix gardé), `broches` (configuration des broches
-INT du tactile, BOOT et PWR : type d'interruption, réveil). Dans `suite`, `lire=<s>` attend en écrivant
-le journal. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
+INT du tactile, BOOT et PWR : type d'interruption, réveil), `diag` (registres de sommeil du tactile, du son, du
+capteur de mouvement et du circuit d'alimentation, état de la carte microSD, du Bluetooth et du Wi-Fi, et
+statistiques des veilles légères depuis l'appel précédent : nombre, cause du réveil, temps éveillé), `taches`
+(tâches et temps de calcul depuis l'appel précédent), `eco [broches|rails|tactile 0|1|defaut]` (économies écran
+éteint, une par une, gardées dans la montre ; toutes actives par défaut), `cycles <n>` puis `cycles` (n cycles
+éteindre / rallumer sans lumière, vérifiés : broche INT du tactile, circuit d'alimentation, signal TE de
+l'écran ; résultat), `te` (fronts du signal TE de l'écran en 200 ms : 24 écran allumé, 0 en sommeil).
+`batterie_hist` a deux colonnes de plus : `evenement` (`avant_sommeil_profond`, `reveil_sommeil_profond`) et
+`dormi_s` (durée du sommeil profond). Dans `suite`, `lire=<s>` attend en écrivant le journal. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
 `atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
@@ -361,10 +371,15 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 
 ## Limites connues
 
-- **Batterie** : une batterie LiPo de 350 mAh est posée. La consommation écran éteint de la version 2.0 n'est
-  pas encore mesurée sur batterie : le circuit d'alimentation (AXP2101) ne mesure pas le courant, il faut la
-  déduire de la baisse de la tension (journal toutes les 5 min, `batterie_hist`). Le pourcentage selon la
-  tension n'est qu'une estimation (à quelques points près).
+- **Batterie** : une batterie LiPo de 350 mAh est posée. Version 2.0, écran éteint, Wi-Fi coupé : environ
+  20 à 25 mA (déduit de la baisse de la tension en une heure ; le circuit d'alimentation AXP2101 ne mesure pas
+  le courant). Le processeur dort pourtant 99,8 % du temps (`diag`) : le reste vient d'ailleurs sur la carte.
+  La version 2.1 tient les broches de l'écran et du son et coupe les sorties inutilisées ; son gain n'est pas
+  encore mesuré sur batterie (journal toutes les 5 min, `batterie_hist`, gardé pendant le sommeil profond).
+  La carte microSD est alimentée en permanence (pas d'interrupteur sur la carte) : la retirer si on ne s'en
+  sert pas. Le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
+- **Écran** : couper son alimentation (DSI_PWR_EN) écran éteint obligerait à le réinitialiser au rallumage
+  (0,37 s au lieu de 0,02 s) : elle reste allumée.
 - **Sommeil profond** : seuls PWR et BOOT réveillent la montre. La broche d'interruption du tactile (GPIO38)
   n'est pas une broche RTC de l'ESP32-S3 : elle ne peut pas réveiller d'un sommeil profond. Pas de mise à
   l'heure de la nuit pendant le sommeil profond (l'horloge RTC garde l'heure).
