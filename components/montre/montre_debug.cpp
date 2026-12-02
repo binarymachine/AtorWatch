@@ -35,6 +35,9 @@
 #include <ctime>
 
 #include "bsp/esp-bsp.h"
+#include "driver/gpio.h"
+#include "soc/gpio_struct.h"
+#include <initializer_list>
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_heap_caps.h"
@@ -528,6 +531,16 @@ void executer(char *ligne)
     } else if (est("pm")) {
         // Verrous de gestion d'énergie (et temps par mode si CONFIG_PM_PROFILING).
         esp_pm_dump_locks(stdout);
+    } else if (est("broches")) {
+        // Configuration des broches INT du tactile (38), BOOT (0) et PWR (10).
+        gpio_dump_io_configuration(stdout, (1ULL << 38) | (1ULL << 0) | (1ULL << 10));
+        for (int b : {38, 0, 10}) {
+            // type : 0 aucune, 1 front montant, 2 front descendant, 4 niveau bas, 5 niveau haut ;
+            // active : bits des cœurs qui la reçoivent ; reveil : réveil de la veille légère.
+            printf("BROCHE %d niveau=%d type=%u active=%u reveil=%u\n", b, gpio_get_level(static_cast<gpio_num_t>(b)),
+                   static_cast<unsigned>(GPIO.pin[b].int_type), static_cast<unsigned>(GPIO.pin[b].int_ena),
+                   static_cast<unsigned>(GPIO.pin[b].wakeup_enable));
+        }
     } else if (est("minuteries")) {
         // Minuteries esp_timer (une minuterie rapide empêche la veille légère).
         esp_timer_dump(stdout);

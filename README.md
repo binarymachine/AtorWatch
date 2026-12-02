@@ -309,7 +309,8 @@ pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator 
 (part du temps en veille légère depuis la mesure précédente, sorties de veille par seconde, durée du dernier
 rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s>` (sommeil profond tout de suite,
 réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps), `wifi_jour [0|1|maintenant]`,
-`style_essai <n>|-1` (montre un cadran sans changer le choix gardé). Dans `suite`, `lire=<s>` attend en écrivant
+`style_essai <n>|-1` (montre un cadran sans changer le choix gardé), `broches` (configuration des broches
+INT du tactile, BOOT et PWR : type d'interruption, réveil). Dans `suite`, `lire=<s>` attend en écrivant
 le journal. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.

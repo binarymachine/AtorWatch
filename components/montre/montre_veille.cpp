@@ -464,14 +464,48 @@ int touches()
 // Interruptions de réveil, écran éteint. L'interruption est « au niveau » (seul type qui
 // réveille de la veille légère) : la routine la coupe aussitôt et la tâche la remet quand la broche
 // est revenue au repos.
+// L'interruption du tactile sert d'abord à LVGL : esp_lvgl_port lit le tactile « sur événement »
+// (LV_INDEV_MODE_EVENT), réveillé par cette interruption (front descendant). Son gestionnaire
+// (esp_lcd_touch) est gardé et appelé par le nôtre : sans lui, écran allumé, plus aucun toucher,
+// glissement ni appui n'arrivait à l'interface (erreur corrigée avant la version 2.0).
+esp_lcd_touch_interrupt_callback_t s_isr_lvgl = nullptr;
+esp_lcd_touch_handle_t s_tp = nullptr;
+
+void isr_tactile(void *arg)
+{
+    if (!s_allume.load()) {
+        // Écran éteint : interruption « au niveau » (réveil de la veille légère), coupée ici et
+        // remise par la tâche quand la broche est revenue au repos.
+        gpio_intr_disable(GPIO_TACTILE_INT);
+        s_front_tactile_us.store(esp_timer_get_time());
+        s_fronts_tactile.fetch_add(1);
+        BaseType_t reveiller = pdFALSE;
+        if (s_tache != nullptr) {
+            vTaskNotifyGiveFromISR(s_tache, &reveiller);
+        }
+        if (reveiller == pdTRUE) {
+            portYIELD_FROM_ISR();
+        }
+    }
+    if (s_isr_lvgl != nullptr) {
+        s_isr_lvgl(static_cast<esp_lcd_touch_handle_t>(arg));
+    }
+}
+
+// Écran allumé : la broche INT redevient celle d'origine (front descendant, interruption active)
+// pour LVGL.
+void tactile_pour_lvgl()
+{
+    gpio_wakeup_disable(GPIO_TACTILE_INT);
+    gpio_set_intr_type(GPIO_TACTILE_INT, GPIO_INTR_NEGEDGE);
+    gpio_intr_enable(GPIO_TACTILE_INT);
+    s_tactile_arme = false;
+}
+
 void isr_reveil(void *arg)
 {
     const gpio_num_t broche = static_cast<gpio_num_t>(reinterpret_cast<intptr_t>(arg));
     gpio_intr_disable(broche);
-    if (broche == GPIO_TACTILE_INT) {
-        s_front_tactile_us.store(esp_timer_get_time());
-        s_fronts_tactile.fetch_add(1);
-    }
     BaseType_t reveiller = pdFALSE;
     if (s_tache != nullptr) {
         vTaskNotifyGiveFromISR(s_tache, &reveiller);
@@ -504,9 +538,20 @@ void configurer_interruptions()
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "Service d'interruptions : %s", esp_err_to_name(err));
     }
-    for (gpio_num_t b : {GPIO_TACTILE_INT, GPIO_BOOT, GPIO_PWR}) {
+    for (gpio_num_t b : {GPIO_BOOT, GPIO_PWR}) {
         gpio_intr_disable(b);
         gpio_isr_handler_add(b, isr_reveil, reinterpret_cast<void *>(static_cast<intptr_t>(b)));
+    }
+    // Tactile : notre gestionnaire remplace celui d'esp_lcd_touch et l'appelle (voir isr_tactile).
+    s_tp = bsp_touch_get_handle();
+    if (s_tp != nullptr && s_tp->config.int_gpio_num == GPIO_TACTILE_INT) {
+        s_isr_lvgl = s_tp->config.interrupt_callback;
+        gpio_isr_handler_add(GPIO_TACTILE_INT, isr_tactile, s_tp);
+        if (s_allume.load()) {
+            tactile_pour_lvgl();
+        }
+    } else {
+        ESP_LOGW(TAG, "Broche INT du tactile introuvable : réveil par le tactile seulement par lecture");
     }
     esp_sleep_enable_gpio_wakeup();
 }
@@ -593,6 +638,7 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     }
     const int64_t t0 = esp_timer_get_time();
     desarmer_tout();
+    tactile_pour_lvgl();   // LVGL retrouve l'interruption du tactile
     configurer_pm(false);
     int64_t t_aldo2 = 0;
     if (s_aldo2_coupe) {
