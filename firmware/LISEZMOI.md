@@ -37,7 +37,7 @@ La montre redémarre toute seule à la fin, sur le cadran (Noir par défaut).
 | `bootloader.bin` | `0x0` | chargeur de démarrage | 22 224 |
 | `partitions.bin` | `0x8000` | table des partitions (celle d'origine de Waveshare) | 3 072 |
 | `ota_data_initial.bin` | `0x10d000` | choix du programme à démarrer | 8 192 |
-| `atorwatch.bin` | `0x200000` | le programme AtorWatch 2.0 | 3 775 584 |
+| `atorwatch.bin` | `0x200000` | le programme AtorWatch 2.0 | 3 778 080 |
 | `storage.bin` | `0xa00000` | partition `storage` (images, sons, polices) | 6 291 456 |
 
 Ce sont exactement les fichiers et les adresses que `idf.py flash` écrit (d'après `build/flash_args`).
