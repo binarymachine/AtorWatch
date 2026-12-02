@@ -161,13 +161,13 @@ bool PowerPage::run()
 
     // Les deux pourcentages, la source du pourcentage affiché (« Level ») et le
     // bouton « Nouvelle batterie » (deux appuis : le premier demande de confirmer).
-    gauge_value = getValueLabel(addInfoRowFr(list, "Jauge de la puce", "--", style_row));
-    voltage_percent_value = getValueLabel(addInfoRowFr(list, "Selon la tension", "--", style_row));
-    source_value = getValueLabel(addInfoRowFr(list, "Affiché selon", "--", style_row));
+    gauge_value = getValueLabel(addInfoRowFr(list, "Jauge puce", "--", style_row));
+    voltage_percent_value = getValueLabel(addInfoRowFr(list, "Par tension", "--", style_row));
+    source_value = getValueLabel(addInfoRowFr(list, "Source", "--", style_row));
     {
         lv_obj_t *row = lv_obj_create(list);
         lv_obj_add_style(row, &style_row, LV_PART_MAIN);
-        lv_obj_set_size(row, lv_pct(100), settings_ui::ROW_HEIGHT + 90);
+        lv_obj_set_size(row, lv_pct(100), settings_ui::ROW_HEIGHT + 120);
         lv_obj_set_style_pad_hor(row, 20, LV_PART_MAIN);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -182,12 +182,12 @@ bool PowerPage::run()
         lv_obj_set_style_text_color(new_battery_label, lv_color_hex(settings_ui::COLOR_ACCENT), LV_PART_MAIN);
         lv_obj_center(new_battery_label);
         lv_obj_t *hint = lv_label_create(row);
-        lv_label_set_text(hint, "Après un changement de batterie : jauge remise à zéro, pourcentage selon la tension");
+        lv_label_set_text(hint, "Après un changement de batterie : jauge remise à zéro");
         lv_obj_set_width(hint, lv_pct(100));
         lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_font(hint, &montserrat_fr_22, LV_PART_MAIN);
         lv_obj_set_style_text_color(hint, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), LV_PART_MAIN);
-        lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 0, -6);
+        lv_obj_align_to(hint, btn, LV_ALIGN_OUT_BOTTOM_LEFT, 0, 10);
         new_battery_confirm = false;
         lv_obj_add_event_cb(btn, [](lv_event_t *e) {
             auto *page = static_cast<PowerPage *>(lv_event_get_user_data(e));
@@ -314,7 +314,7 @@ void PowerPage::refreshValues()
         } else {
             lv_label_set_text(voltage_percent_value, "--");
         }
-        lv_label_set_text(source_value, !ok ? "--" : (snapshot.battery_source == 1 ? "la tension" : "la jauge"));
+        lv_label_set_text(source_value, !ok ? "--" : (snapshot.battery_source == 1 ? "tension" : "jauge"));
     }
 
     if (!snapshot.wifi_enabled) {

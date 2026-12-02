@@ -100,7 +100,7 @@ joue de son.
   **Réveil par l'écran** (Double appui, Simple appui, Jamais) et **Réveils aujourd'hui** ;
 - Settings › Power & Network › Battery : **Tension** de la batterie et **Recharge rapide** (400 mA au lieu de
   200 mA). **La recharge rapide ne convient qu'à une batterie d'au moins 400 mAh** ; sinon, laisser 200 mA.
-  Aussi : **Jauge de la puce**, **Selon la tension**, **Affiché selon** et le bouton **Nouvelle batterie**.
+  Aussi : **Jauge puce**, **Par tension**, **Source** et le bouton **Nouvelle batterie**.
 
 **Réveil par double appui** : écran éteint, un seul toucher ne rallume plus l'écran (un pull ou une manche qui
 frotte le rallumait sans cesse). Il faut deux appuis courts et nets au même endroit : chacun de 350 ms au plus,
