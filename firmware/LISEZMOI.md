@@ -2,7 +2,10 @@
 
 **Version 2.0** (02/12/2026). Ces fichiers ont été compilés depuis ce dépôt. Le programme `atorwatch.bin` de la
 version 2.0 a été essayé sur une montre (installé seul, à son adresse : démarrage, cadrans, réveil par double
-appui au doigt virtuel, veille légère, sommeil profond avec réveil).
+appui au doigt virtuel, veille légère, sommeil profond avec réveil). La dernière correction (le tactile écran
+allumé) a été essayée au vrai doigt avec le même code : menu, applications, cadrans, et 10 doubles appuis sur
+10 écran éteint ; ce fichier-là, recompilé ensuite, n'a pas été réinstallé sur la montre (elle était débranchée
+pour la mesure de consommation).
 
 ## Pour quelle montre
 
@@ -76,7 +79,7 @@ Vérifier avec `shasum -a 256 *.bin` (macOS, Linux) ou `certutil -hashfile atorw
 80c28dedb313f4fa893a7df284cf69616aa2e4a81f787d3cf1e0641207c43f6f  bootloader.bin
 922bc52f1c5451bb6f8f12fc864696b5308283df69e54d3e82582459de044ade  partitions.bin
 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
-1417f2152872b47004d59d429bb4fcb91ce2896cbae3ae7edb805776472e6d82  atorwatch.bin
+1d9b51e53ab34fbe9829596fd119ef188cfdd091ed242c7794a9806e6a830f5e  atorwatch.bin
 fb195b95c527f4a7c22e0fd5ba7591563ed5156a0ababf7be24bbd8246674732  storage.bin
 ```
 
@@ -84,7 +87,7 @@ fb195b95c527f4a7c22e0fd5ba7591563ed5156a0ababf7be24bbd8246674732  storage.bin
 
 - Version **2.0**, date : 02/12/2026 (veille légère enfin effective écran éteint, réveil par double appui du
   premier coup, 100 % à 4,16 V, sommeil profond, heure par Internet chaque nuit, cadrans sur fond noir).
-- Source : le commit `e7fafb1` de ce dépôt (le tag `v2.0` n'y ajoute que `firmware/`), dans un clone neuf
+- Source : le commit `6122ecc` de ce dépôt (le tag `v2.0` n'y ajoute que `firmware/`), dans un clone neuf
   nommé `AtorWatch`. Seul `atorwatch.bin` a changé depuis la version 1.0 (29/11/2026) : `bootloader.bin`, `partitions.bin`,
   `ota_data_initial.bin` et `storage.bin` sont identiques octet pour octet.
 - ESP-IDF v5.5.5, `sh tools/idf.sh build`, compilation reproductible (`CONFIG_APP_REPRODUCIBLE_BUILD=y`) :
