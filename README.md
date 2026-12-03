@@ -398,9 +398,13 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 - **Sommeil profond** : seuls PWR et BOOT réveillent la montre. La broche d'interruption du tactile (GPIO38)
   n'est pas une broche RTC de l'ESP32-S3 : elle ne peut pas réveiller d'un sommeil profond. Pas de mise à
   l'heure de la nuit pendant le sommeil profond (l'horloge RTC garde l'heure).
-- **Réveil par double appui** : essayé avec le doigt virtuel et sur l'ordinateur (560 doubles appuis
-  simulés) ; le comportement de la broche d'interruption sous un vrai doigt reste à confirmer sur d'autres
-  montres.
+- **Réveil par double appui** : essayé au vrai doigt sur une montre. Juste après l'extinction de l'écran :
+  10 réveils sur 10. Plus de 15 secondes après l'extinction (le contrôleur tactile est alors dans sa veille
+  « monitor ») : 8 sur 10, un premier appui très bref pouvant ne pas être vu ; il suffit de recommencer.
+  Reste à confirmer sur d'autres montres.
+- **Démarrage** : après une remise à zéro par le câble USB, un démarrage sur quatre environ a planté une fois
+  (erreur dans l'interruption de l'écran) ; la montre a redémarré seule et normalement. Pas vu aux réveils
+  sur batterie. Non corrigé.
 - **AtorSpeed** a été essayé sur route : un trajet de 60 km dans un Renault Scénic de 2013, avec un module OBD
   Bluetooth. Il ne marche qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un
   téléphone connecté au même module.
