@@ -17,9 +17,11 @@ moteur directement sur un module OBD Bluetooth.
 
 Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
 (Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
-Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.1** (02/12/2026) : économies écran éteint
-en plus (broches de l'écran et du son tenues pendant la veille, sorties inutilisées du circuit d'alimentation
-coupées, tactile en veille tout de suite) et historique de la batterie gardé pendant le sommeil profond.
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.1** (03/12/2026) : **sommeil profond
+corrigé** (en 2.0, sur batterie, la montre redémarrait aussitôt au lieu de dormir) et sans coupure de
+l'alimentation de l'écran (elle coûtait environ 10 mA) ; économies écran éteint en plus (broches de l'écran et
+du son tenues pendant la veille, sorties inutilisées du circuit d'alimentation coupées, tactile en veille tout
+de suite) et historique de la batterie gardé pendant le sommeil profond.
 Version 2.0 : batterie qui tient enfin écran éteint, réveil par double appui du premier coup, sommeil profond,
 cadrans sur fond noir.
 
@@ -111,8 +113,17 @@ démarrage, gardait un verrou de gestion d'énergie, et la tâche de l'interface
 écran éteint). Mesuré le 02/12 avec la version 1 : environ **50 mA écran éteint** (une batterie de 350 mAh vide
 en 7 h environ). Avec la version 2.0, la montre passe **87 % du temps en veille légère** écran éteint (mesuré),
 avec environ une sortie de veille par seconde ; la consommation réelle sur batterie n'est pas encore mesurée
-(voir « Limites connues »). Couper aussi l'alimentation de l'écran écran éteint aurait retardé le rallumage
-de 340 ms : elle n'est coupée qu'en sommeil profond.
+(voir « Limites connues »). L'alimentation de l'écran (ALDO2) n'est jamais coupée : la couper retarde le
+rallumage de 340 ms et, mesuré le 03/12 sur batterie, fait consommer **environ 10 mA de plus** (les broches
+restent reliées à l'écran non alimenté) ; l'écran est seulement mis en sommeil.
+
+**Sommeil profond (corrigé en 2.1)** : en 2.0, sur batterie, la veille légère automatique (gestion d'énergie
+d'ESP-IDF) réarmait sa propre minuterie de réveil pendant une courte attente placée après le réglage des
+sources de réveil : le sommeil profond partait avec une minuterie de quelques millisecondes et la montre
+redémarrait 0 à 1 s plus tard (vu toutes les 2 h dans `batterie_hist`, `dormi_s` = 0 ou 1). Sur USB il n'y a
+pas de veille légère : les essais passaient. Depuis la 2.1, la veille légère est interdite dès le début de
+l'endormissement et les sources de réveil sont réglées en tout dernier. Essai sur USB dans les conditions de la
+batterie : `essai_profond 120 ls` (veille légère active avant) dort bien 120 s.
 
 **Réglages ajoutés** (en français) :
 
@@ -310,8 +321,9 @@ pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator 
 `contact 150 150 150` (double appui virtuel écran éteint), `contact 900` (contact long), `contact_glisse 300 150`,
 `batterie_journal`, `batterie_hist` ; énergie : `pm` (verrous de gestion d'énergie, temps par mode), `veille`
 (part du temps en veille légère depuis la mesure précédente, sorties de veille par seconde, durée du dernier
-rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s>` (sommeil profond tout de suite,
-réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps), `wifi_jour [0|1|maintenant]`,
+rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s> [ls]` (sommeil profond tout de suite,
+réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps ; `ls` : veille légère active pendant
+8 s avant, comme sur batterie), `wifi_jour [0|1|maintenant]`,
 `style_essai <n>|-1` (montre un cadran sans changer le choix gardé), `broches` (configuration des broches
 INT du tactile, BOOT et PWR : type d'interruption, réveil), `diag` (registres de sommeil du tactile, du son, du
 capteur de mouvement et du circuit d'alimentation, état de la carte microSD, du Bluetooth et du Wi-Fi, et
@@ -371,11 +383,14 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 
 ## Limites connues
 
-- **Batterie** : une batterie LiPo de 350 mAh est posée. Version 2.0, écran éteint, Wi-Fi coupé : environ
-  20 à 25 mA (déduit de la baisse de la tension en une heure ; le circuit d'alimentation AXP2101 ne mesure pas
-  le courant). Le processeur dort pourtant 99,8 % du temps (`diag`) : le reste vient d'ailleurs sur la carte.
-  La version 2.1 tient les broches de l'écran et du son et coupe les sorties inutilisées ; son gain n'est pas
-  encore mesuré sur batterie (journal toutes les 5 min, `batterie_hist`, gardé pendant le sommeil profond).
+- **Batterie** : une batterie LiPo de 350 mAh est posée. Le circuit d'alimentation AXP2101 ne mesure pas le
+  courant : la consommation se déduit de la tension. Écran éteint, Wi-Fi coupé, une fois la tension posée :
+  environ **1 mA** (pente de la tension sur 2 h, nuit du 02 au 03/12, à ± 1 mA près). Les « 20 à 25 mA »
+  annoncés pour la 2.0 venaient très probablement de la baisse de tension qui suit une recharge (mesures
+  faites juste après le débranchement : la tension baisse seule pendant plus d'une heure), pas d'un courant :
+  le 03/12, aucun des états essayés écran éteint (écran réinitialisé, tactile en hibernation, redémarrage)
+  n'a changé la consommation. La consommation en sommeil profond n'est pas encore chiffrée (une nuit de
+  mesure avec la 2.1 la donnera : `batterie_hist`, lignes avant et après le sommeil profond).
   La carte microSD est alimentée en permanence (pas d'interrupteur sur la carte) : la retirer si on ne s'en
   sert pas. Le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
 - **Écran** : couper son alimentation (DSI_PWR_EN) écran éteint obligerait à le réinitialiser au rallumage
