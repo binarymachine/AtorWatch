@@ -1,8 +1,9 @@
 # Installer AtorWatch sans compiler
 
-**Version 2.1** (02/12/2026). Ces fichiers ont été compilés depuis ce dépôt. Le programme `atorwatch.bin` de la
-version 2.1 a été essayé sur une montre (installé seul, à son adresse : démarrage, cadran, extinction, veille
-légère, 20 cycles éteindre / rallumer vérifiés). Les mêmes changements, dans une autre version du programme,
+**Version 2.1** (03/12/2026). Ces fichiers ont été compilés depuis ce dépôt. Le programme `atorwatch.bin` de la
+version 2.1 a été essayé sur une montre (installé seul, à son adresse : démarrage, réglages gardés, cadran,
+extinction, 20 cycles éteindre / rallumer vérifiés, sommeil profond de 120 s avec la veille légère active
+avant, comme sur batterie : 121 s dormies, alimentation de l'écran gardée). Les mêmes changements, dans une autre version du programme,
 ont été essayés au vrai doigt (double appui écran éteint, sur batterie).
 
 ## Pour quelle montre
@@ -35,7 +36,7 @@ La montre redémarre toute seule à la fin, sur le cadran (Noir par défaut).
 | `bootloader.bin` | `0x0` | chargeur de démarrage | 22 224 |
 | `partitions.bin` | `0x8000` | table des partitions (celle d'origine de Waveshare) | 3 072 |
 | `ota_data_initial.bin` | `0x10d000` | choix du programme à démarrer | 8 192 |
-| `atorwatch.bin` | `0x200000` | le programme AtorWatch 2.1 | 3 787 728 |
+| `atorwatch.bin` | `0x200000` | le programme AtorWatch 2.1 | 3 788 096 |
 | `storage.bin` | `0xa00000` | partition `storage` (images, sons, polices) | 6 291 456 |
 
 Ce sont exactement les fichiers et les adresses que `idf.py flash` écrit (d'après `build/flash_args`).
@@ -78,18 +79,19 @@ Vérifier avec `shasum -a 256 *.bin` (macOS, Linux) ou `certutil -hashfile atorw
 80c28dedb313f4fa893a7df284cf69616aa2e4a81f787d3cf1e0641207c43f6f  bootloader.bin
 922bc52f1c5451bb6f8f12fc864696b5308283df69e54d3e82582459de044ade  partitions.bin
 7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f  ota_data_initial.bin
-3f4034227e412bef5ddcb1820b0cd915ab274665da26995fe4036413481e0910  atorwatch.bin
+35db044c667794e21e5ebc35ee87db287237fb85b92b47fb12fd722b726eef71  atorwatch.bin
 fb195b95c527f4a7c22e0fd5ba7591563ed5156a0ababf7be24bbd8246674732  storage.bin
 ```
 
 ## Compilation
 
-- Version **2.1**, date : 02/12/2026 (écran éteint : broches de l'écran et du son tenues pendant la veille
+- Version **2.1**, date : 03/12/2026 (sommeil profond corrigé : en 2.0, sur batterie, la montre redémarrait 0 à
+  1 s après s'être endormie ; alimentation de l'écran gardée pendant le sommeil profond ; écran éteint : broches de l'écran et du son tenues pendant la veille
   légère, sorties inutilisées du circuit d'alimentation coupées, tactile en veille tout de suite ; historique
   de la batterie gardé pendant le sommeil profond ; commandes `diag`, `taches`, `eco`, `cycles`, `te`).
 - Version 2.0, date : 02/12/2026 (veille légère enfin effective écran éteint, réveil par double appui du
   premier coup, 100 % à 4,16 V, sommeil profond, heure par Internet chaque nuit, cadrans sur fond noir).
-- Source : le commit `96eb67c` de ce dépôt (le tag `v2.1` n'y ajoutera que `firmware/` et la documentation), dans un clone neuf
+- Source : le commit `827b36c` de ce dépôt (le tag `v2.1` n'y ajoutera que `firmware/` et la documentation), dans un clone neuf
   nommé `AtorWatch`. Seul `atorwatch.bin` a changé depuis la version 1.0 (29/11/2026) et la 2.0 : `bootloader.bin`, `partitions.bin`,
   `ota_data_initial.bin` et `storage.bin` sont identiques octet pour octet.
 - ESP-IDF v5.5.5, `sh tools/idf.sh build`, compilation reproductible (`CONFIG_APP_REPRODUCIBLE_BUILD=y`) :
