@@ -143,6 +143,8 @@ bool s_reglages_350_lus = false;
 std::atomic<bool> s_wifi_jour_en_cours{false};
 int s_wifi_jour_fait = -1;               // jour (année * 1000 + jour) de la dernière mise à l'heure de nuit
 std::atomic<int64_t> s_essai_profond_s{0};
+// Essai du sommeil profond avec la veille légère automatique active (comme sur batterie) : départ différé.
+std::atomic<int64_t> s_essai_profond_quand_us{0};
 char s_derniere_cause[48] = "démarrage";
 char s_demarrage[96] = "";
 uint32_t s_delai_allumage_ms = 0;
@@ -1042,6 +1044,13 @@ bool bluetooth_actif()
 // Sommeil profond (le processeur s'arrête, la montre redémarre au réveil).
 void entrer_sommeil_profond(uint32_t minuterie_s)
 {
+    // Défaut de la version 2.0 : sur batterie, la veille légère automatique (gestion d'énergie) arme sa
+    // propre minuterie de réveil (esp_sleep_enable_timer_wakeup, dans vApplicationSleep) à chaque veille.
+    // Elle tournait pendant les attentes ci-dessous, APRÈS esp_sleep_disable_wakeup_source() : le sommeil
+    // profond partait avec une minuterie de quelques ms et la montre redémarrait aussitôt (dormi 0 à 1 s).
+    // Sur USB, pas de veille légère : les essais passaient. Correction : veille légère interdite dès le
+    // début, et sources de réveil réglées en tout dernier, sans aucune attente avant esp_deep_sleep_start().
+    configurer_pm(false);
     brookesia::system_status::Snapshot snap = {};
     brookesia::system_status::get_snapshot(snap);
     journal_batterie(true, 1);
@@ -1072,14 +1081,15 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
         }
     }
     gpio_deep_sleep_hold_en();
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    // Plus aucune attente à partir d'ici : sources de réveil réglées en dernier.
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);              // minuterie de la veille légère comprise
     esp_sleep_enable_ext0_wakeup(GPIO_PWR, 1);                          // PWR : haut quand enfoncé
     esp_sleep_enable_ext1_wakeup_io(1ULL << GPIO_BOOT, ESP_EXT1_WAKEUP_ANY_LOW);   // BOOT : bas
     if (minuterie_s > 0) {
-        esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(minuterie_s) * 1000000ULL);
+        esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(minuterie_s) * 1000000ULL);   // essai seulement
     }
-    fflush(stdout);
-    vTaskDelay(pdMS_TO_TICKS(20));
     esp_deep_sleep_start();
 }
 
@@ -1399,9 +1409,16 @@ void tache(void *arg)
                 }
 
                 // Sommeil profond : essai demandé, ou écran éteint depuis le délai réglé.
-                const int64_t essai_profond = s_essai_profond_s.exchange(0);
-                if (essai_profond > 0) {
-                    entrer_sommeil_profond(static_cast<uint32_t>(essai_profond));
+                if (s_essai_profond_s.load() > 0 && maintenant_us >= s_essai_profond_quand_us.load()) {
+                    const int64_t essai_profond = s_essai_profond_s.exchange(0);
+                    if (essai_profond > 0) {
+                        entrer_sommeil_profond(static_cast<uint32_t>(essai_profond));
+                    }
+                } else if (s_essai_profond_s.load() > 0) {
+                    const int64_t reste_ms = (s_essai_profond_quand_us.load() - maintenant_us) / 1000 + 5;
+                    if (reste_ms < static_cast<int64_t>(attente_ms)) {
+                        attente_ms = static_cast<uint32_t>(reste_ms);
+                    }
                 }
                 lire_reglages_350();
                 if (s_sommeil_min > 0 && !geste &&
@@ -1586,8 +1603,17 @@ void definir_heure_internet_jour(bool actif)
     ESP_LOGI(TAG, "Heure par Internet chaque jour (vers 4 h) : %s", actif ? "oui" : "non");
 }
 
-void veille_essai_profond(uint32_t secondes)
+void veille_essai_profond(uint32_t secondes, bool veille_legere)
 {
+    // « veille_legere » : veille légère forcée 60 s, sommeil profond 8 s après (les conditions de la
+    // batterie, même sur USB).
+    const int64_t maintenant = esp_timer_get_time();
+    if (veille_legere) {
+        s_essai_ls_fin_us.store(maintenant + 60LL * 1000000LL);
+        s_essai_profond_quand_us.store(maintenant + 8LL * 1000000LL);
+    } else {
+        s_essai_profond_quand_us.store(0);
+    }
     s_essai_profond_s.store(secondes);
     s_demande_eteindre.store(true);
     reveiller_tache();

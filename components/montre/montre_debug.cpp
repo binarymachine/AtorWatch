@@ -20,7 +20,8 @@
  *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
  *   pm | veille       Verrous d'énergie ; part du temps en veille légère
  *   sommeil [<min>]   Sommeil profond après <min> écran éteint (0 = jamais)
- *   essai_profond <s> Sommeil profond tout de suite, réveil par la minuterie après <s> s
+ *   essai_profond <s> [ls] Sommeil profond tout de suite, réveil par la minuterie après <s> s (ls : avec la
+ *                     veille légère active avant, comme sur batterie)
  *   wifi_jour [0|1|maintenant]  Heure par Internet chaque jour vers 4 h
  *   style_essai <n>|-1  Cadran n (0 à 6) montré sans être gardé ; -1 : celui gardé
  *   diag | taches     Registres de sommeil (tactile, son, capteur, AXP2101) et
@@ -485,7 +486,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s>, wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -675,11 +676,14 @@ void executer(char *ligne)
         printf("OK sommeil profond apres %lu min (0 = jamais)\n", static_cast<unsigned long>(sommeil_profond_min()));
     } else if (est("essai_profond") && arg != nullptr) {
         const int s = std::atoi(arg);
+        // « ls » : veille légère forcée puis sommeil profond 8 s après (conditions de la batterie).
+        const bool ls = std::strstr(arg, " ls") != nullptr;
         if (s >= 5 && s <= 3600) {
-            printf("OK essai_profond %d (l'USB va se couper ; reveil par la minuterie, PWR ou BOOT)\n", s);
+            printf("OK essai_profond %d%s (l'USB va se couper ; reveil par la minuterie, PWR ou BOOT)\n", s,
+                   ls ? " avec veille legere (depart dans 8 s)" : "");
             fflush(stdout);
             vTaskDelay(pdMS_TO_TICKS(100));
-            veille_essai_profond(static_cast<uint32_t>(s));
+            veille_essai_profond(static_cast<uint32_t>(s), ls);
         } else {
             printf("ERREUR essai_profond : 5 a 3600 secondes\n");
         }

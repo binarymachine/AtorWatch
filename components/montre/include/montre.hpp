@@ -195,7 +195,7 @@ uint32_t sommeil_profond_min();             // NVS « montre » / « sommeil_min
 void definir_sommeil_profond_min(uint32_t minutes);
 bool heure_internet_jour();                 // NVS « montre » / « wifi_jour » : arrêt par défaut
 void definir_heure_internet_jour(bool actif);
-void veille_essai_profond(uint32_t secondes);   // débogage : sommeil profond tout de suite, minuterie
+void veille_essai_profond(uint32_t secondes, bool veille_legere = false);   // débogage : sommeil profond tout de suite, minuterie
 void veille_wifi_jour_maintenant();         // débogage : mise à l'heure de la nuit tout de suite
 void veille_mesurer_maintenant();           // débogage : nouvelle période de mesure de la veille légère
 struct VeilleInfos {
