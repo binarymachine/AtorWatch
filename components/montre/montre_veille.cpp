@@ -1062,11 +1062,11 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
     s_rtc_sommeil.nombre += 1;
     ESP_LOGI(TAG, "Sommeil profond (%s) : réveil par PWR ou BOOT%s", minuterie_s > 0 ? "essai" : "délai écoulé",
              minuterie_s > 0 ? " ou par la minuterie" : "");
-    // Tactile en hibernation (il ne peut pas réveiller : sa broche INT n'est pas une broche RTC),
-    // alimentation de l'écran (ALDO2) coupée : elle est remise au démarrage suivant.
+    // Tactile en hibernation (il ne peut pas réveiller : sa broche INT n'est pas une broche RTC).
+    // L'alimentation de l'écran (ALDO2) n'est plus coupée : coupée, avec les broches reliées à l'écran non
+    // alimenté, la montre consommait environ 10 mA de plus (mesuré le 03/12) ; l'écran reste en sommeil.
     bsp_touch_hiberner();
     brookesia::system_status::set_unused_ldo_off(false);   // Rien ne les remet au démarrage
-    brookesia::system_status::set_display_power(false);
     vTaskDelay(pdMS_TO_TICKS(50));
     // Broches gardées pendant le sommeil : remises à zéro de l'écran et du tactile hautes,
     // sélection de l'écran haute, amplificateur coupé.
