@@ -131,7 +131,7 @@ bool PowerPage::run()
     {
         lv_obj_t *row = lv_obj_create(list);
         lv_obj_add_style(row, &style_row, LV_PART_MAIN);
-        lv_obj_set_size(row, lv_pct(100), settings_ui::ROW_HEIGHT + 60);
+        lv_obj_set_size(row, lv_pct(100), settings_ui::ROW_HEIGHT);   // Plus de phrase sous le titre
         lv_obj_set_style_pad_hor(row, 20, LV_PART_MAIN);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -139,16 +139,9 @@ bool PowerPage::run()
         lv_label_set_text(title, "Recharge rapide");
         lv_obj_set_style_text_font(title, &montserrat_fr_22, LV_PART_MAIN);
         lv_obj_set_style_text_color(title, lv_color_hex(settings_ui::COLOR_PRIMARY_TEXT), LV_PART_MAIN);
-        lv_obj_align(title, LV_ALIGN_TOP_LEFT, 0, 6);
-        lv_obj_t *hint = lv_label_create(row);
-        lv_label_set_text(hint, "400 mA au lieu de 200 mA, seulement pour une batterie de 400 mAh ou plus");
-        lv_obj_set_width(hint, lv_pct(100));
-        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_font(hint, &montserrat_fr_22, LV_PART_MAIN);
-        lv_obj_set_style_text_color(hint, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), LV_PART_MAIN);
-        lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 0, -6);
+        lv_obj_align(title, LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_t *sw = lv_switch_create(row);
-        lv_obj_align(sw, LV_ALIGN_TOP_RIGHT, 0, 4);
+        lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
         lv_obj_set_style_bg_color(sw, lv_color_hex(settings_ui::COLOR_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
         if (brookesia::system_status::fast_charge()) {
             lv_obj_add_state(sw, LV_STATE_CHECKED);
