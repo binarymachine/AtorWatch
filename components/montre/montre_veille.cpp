@@ -106,6 +106,14 @@ constexpr int HEURE_WIFI_JOUR = 4;                // mise à l'heure par Interne
 constexpr uint32_t WIFI_JOUR_MAX_MS = 30000;      // Wi-Fi allumé 30 s au plus
 
 lv_display_t *s_display = nullptr;
+// Compteur des dessins terminés (LV_EVENT_REFR_READY : rendu fait et envoyé à l'écran).
+std::atomic<uint32_t> s_dessins{0};
+uint32_t s_attente_dessin_ms = 0;   // Dernière attente du dessin avant la lumière
+void sur_dessin_fini(lv_event_t *e)
+{
+    (void)e;
+    s_dessins.fetch_add(1);
+}
 std::atomic<bool> s_allume{true};
 std::atomic<bool> s_garder{false};
 std::atomic<bool> s_suspendu{false};
@@ -1151,7 +1159,9 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     if (s_cycles_noir.load()) {
         luminosite = 0;   // Essai de cycles sans lumière
     }
-    bsp_display_wake(luminosite);
+    // Écran réveillé lumière ÉTEINTE ; la lumière ne revient qu'une fois la bonne heure dessinée
+    // (sinon l'image gardée par l'écran, l'heure de l'extinction, se voyait un instant).
+    bsp_display_wake(0);
     // Broches rendues à ESP-IDF, tactile en mode actif, sorties de l'AXP2101 remises.
     tenir_broches(false);
     if (s_rails_coupes) {
@@ -1179,15 +1189,30 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_INFO);
     lvgl_reprendre();
     lvgl_port_resume();
+    uint32_t dessins_avant = s_dessins.load();
     if (bsp_display_lock(500)) {
         cadran_ignorer_toucher_ms(400);
         if (!s_poignet.load()) {
             cadran_afficher();
         }
         lv_display_trigger_activity(s_display);
+        cadran_rafraichir();   // Heure à jour avant d'allumer la lumière
         lv_obj_invalidate(lv_display_get_screen_active(s_display));
+        dessins_avant = s_dessins.load();
         bsp_display_unlock();
     }
+    // La tâche LVGL redessine l'heure (pas lv_refr_now ici : pile trop petite, plantage constaté).
+    // 60 ms fixes ne suffisaient pas toujours (l'ancienne heure se voyait encore) : on attend le premier dessin
+    // terminé après l'invalidation (LV_EVENT_REFR_READY), 300 ms au plus, puis on allume la lumière.
+    {
+        const int64_t t_dessin = esp_timer_get_time();
+        while (s_dessins.load() == dessins_avant && esp_timer_get_time() - t_dessin < 300000) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        s_attente_dessin_ms = static_cast<uint32_t>((esp_timer_get_time() - t_dessin) / 1000);
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    bsp_display_brightness_set(luminosite);
     s_allume.store(true);
     brookesia::system_status::set_display_on(true);
     s_reveils.fetch_add(1);
@@ -1206,9 +1231,11 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
     s_delai_allumage_ms = static_cast<uint32_t>((s_allume_us - t0) / 1000);
     std::snprintf(s_derniere_cause, sizeof(s_derniere_cause), "%s",
                   detail != nullptr ? detail
-                                    : (cause == Cause::BOUTON ? "bouton" : (cause == Cause::ECRAN ? "écran" : "outil USB")));
-    ESP_LOGI(TAG, "Écran rallumé par %s (luminosité %d %%, %lu ms)%s", s_derniere_cause, luminosite,
-             static_cast<unsigned long>(s_delai_allumage_ms), s_poignet.load() ? ", application gardée" : "");
+                                    : (cause == Cause::BOUTON ? "bouton"
+                                       : (cause == Cause::ECRAN ? "écran" : (cause == Cause::GESTE ? "geste" : "outil USB"))));
+    ESP_LOGI(TAG, "Écran rallumé par %s (luminosité %d %%, %lu ms, dessin attendu %lu ms)%s", s_derniere_cause, luminosite,
+             static_cast<unsigned long>(s_delai_allumage_ms), static_cast<unsigned long>(s_attente_dessin_ms),
+             s_poignet.load() ? ", application gardée" : "");
 }
 
 void configurer_boutons()
@@ -1805,6 +1832,9 @@ void definir_extinction_s(uint32_t secondes)
 void veille_demarrer(lv_display_t *display)
 {
     s_display = display;
+    if (display != nullptr) {
+        lv_display_add_event_cb(display, sur_dessin_fini, LV_EVENT_REFR_READY, nullptr);
+    }
     if (bsp_display_lock(1000)) {
         lv_display_add_event_cb(display, sur_image, LV_EVENT_REFR_READY, nullptr);
         bsp_display_unlock();
