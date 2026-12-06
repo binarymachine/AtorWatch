@@ -299,7 +299,7 @@ void etat()
         nom_style = cadran_style_nom(style());
         bsp_display_unlock();
     }
-    printf("ETAT detail_batterie=%d\n", detail ? 1 : 0);
+    printf("ETAT version=%s detail_batterie=%d\n", esp_app_get_description()->version, detail ? 1 : 0);
     printf("ETAT ecran=%s cadran=%s style=%s extinction=%lus reveils=%lu\n",
            veille_ecran_allume() ? "allume" : "eteint", page == 0 ? "heure" : (page == -1 ? "applis" : "?"),
            nom_style, static_cast<unsigned long>(extinction_s()),
