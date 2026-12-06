@@ -139,7 +139,7 @@ std::atomic<int64_t> s_virtuel_fin_us{0};
 // Réglages et état du sommeil profond et du Wi-Fi de la nuit.
 uint32_t s_sommeil_min = SOMMEIL_DEFAUT_MIN;
 bool s_wifi_jour = false;
-bool s_reglages_350_lus = false;
+bool s_reglages_lus = false;
 std::atomic<bool> s_wifi_jour_en_cours{false};
 int s_wifi_jour_fait = -1;               // jour (année * 1000 + jour) de la dernière mise à l'heure de nuit
 std::atomic<int64_t> s_essai_profond_s{0};
@@ -357,12 +357,12 @@ void lire_extinction()
     s_extinction_s = v;
 }
 
-void lire_reglages_350()
+void lire_reglages_veille()
 {
-    if (s_reglages_350_lus) {
+    if (s_reglages_lus) {
         return;
     }
-    s_reglages_350_lus = true;
+    s_reglages_lus = true;
     nvs_handle_t h = 0;
     uint16_t minutes = SOMMEIL_DEFAUT_MIN;
     uint8_t wifi = 0;
@@ -1145,7 +1145,7 @@ void lancer_wifi_jour()
 
 void verifier_wifi_jour()
 {
-    lire_reglages_350();
+    lire_reglages_veille();
     if (!s_wifi_jour || !temps_valide() || s_wifi_jour_en_cours.load()) {
         return;
     }
@@ -1279,7 +1279,7 @@ void tache(void *arg)
     configurer_boutons();
     configurer_interruptions();
     installer_stats_veille();
-    lire_reglages_350();
+    lire_reglages_veille();
     if (s_demarrage[0] != '\0') {
         ESP_LOGI(TAG, "%s", s_demarrage);
     }
@@ -1420,7 +1420,7 @@ void tache(void *arg)
                         attente_ms = static_cast<uint32_t>(reste_ms);
                     }
                 }
-                lire_reglages_350();
+                lire_reglages_veille();
                 if (s_sommeil_min > 0 && !geste &&
                         maintenant_us - s_eteint_us >= static_cast<int64_t>(s_sommeil_min) * 60 * 1000000 &&
                         sommeil_profond_permis()) {
@@ -1567,13 +1567,13 @@ void veille_demarrage()
 
 uint32_t sommeil_profond_min()
 {
-    lire_reglages_350();
+    lire_reglages_veille();
     return s_sommeil_min;
 }
 
 void definir_sommeil_profond_min(uint32_t minutes)
 {
-    lire_reglages_350();
+    lire_reglages_veille();
     s_sommeil_min = minutes;
     nvs_handle_t h = 0;
     if (nvs_open("montre", NVS_READWRITE, &h) == ESP_OK) {
@@ -1586,13 +1586,13 @@ void definir_sommeil_profond_min(uint32_t minutes)
 
 bool heure_internet_jour()
 {
-    lire_reglages_350();
+    lire_reglages_veille();
     return s_wifi_jour;
 }
 
 void definir_heure_internet_jour(bool actif)
 {
-    lire_reglages_350();
+    lire_reglages_veille();
     s_wifi_jour = actif;
     nvs_handle_t h = 0;
     if (nvs_open("montre", NVS_READWRITE, &h) == ESP_OK) {
@@ -1627,7 +1627,7 @@ void veille_wifi_jour_maintenant()
 VeilleInfos veille_infos()
 {
     VeilleInfos v;
-    lire_reglages_350();
+    lire_reglages_veille();
     v.veille_pourcent = s_ls_pourcent;
     v.sorties_s = s_ls_reveils_s;
     v.sommeil_min = s_sommeil_min;
