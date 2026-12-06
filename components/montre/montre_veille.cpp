@@ -1035,10 +1035,10 @@ void configurer_boutons()
     gpio_config(&cfg);
 }
 
-// Vrai si le Bluetooth (compagnon Ator ou AtorSpeed) tourne.
+// Vrai si le Bluetooth (AtorSpeed) tourne.
 bool bluetooth_actif()
 {
-    return ble_actif() || obd_actif();
+    return obd_actif();
 }
 
 // Sommeil profond (le processeur s'arrête, la montre redémarre au réveil).

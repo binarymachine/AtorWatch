@@ -74,43 +74,10 @@ void cadran_detail_batterie();              // ouvre le détail de la batterie (
 int cadran_page_courante();
 bool cadran_detail_visible();                 // 0 = heure ; -1 = cadran caché (applications)
 
-/* --- Applications Cadrans et Ator (montre_applis.cpp, montre_ator.cpp) --- */
+/* --- Application Cadrans (montre_applis.cpp) --- */
 esp_brookesia::systems::phone::App *appli_cadrans();
-esp_brookesia::systems::phone::App *appli_ator();
-void applis_fermer();
-const void *appli_active();                 // application Brookesia ouverte (nullptr = aucune)                       // ferme Cadrans ou Ator s'ils sont ouverts (verrou LVGL)
-bool ator_ouvert();
-// Un autre mode de l'application Ator (fourni par un composant à part). Quand un mode
-// est ajouté, Ator s'ouvre sur un écran de départ à deux choix : « Avec le téléphone » (le
-// compagnon) et ce mode ; le dernier choix est retenu (NVS « montre » / « ator_mode »).
-struct AtorMode {
-    const char *titre;                      // nom du mode sur l'écran de départ
-    const char *detail;                     // une ligne sous le titre
-    void (*ouvrir)(lv_obj_t *ecran);        // construit ses écrans sur « ecran » (verrou LVGL)
-    void (*fermer)();                       // appelé à la fermeture d'Ator (verrou LVGL)
-};
-void ator_ajouter_mode(const AtorMode *mode);
-int ator_mode_actif();                      // -1 aucun (écran de départ), 0 compagnon, 1 autre mode
-void ator_choisir(int mode);                // comme un toucher sur l'écran de départ (verrou LVGL)
-void ator_injecter(const uint8_t *octets, size_t longueur); // débogage : comme reçu par Bluetooth
-void ator_simuler_connexion(bool connecte); // débogage : connexion simulée (sans Bluetooth)
-void ator_ecran(int ecran);                 // 0 régime, 1 vitesse, 2 température (verrou LVGL)
-
-/* --- Bluetooth (montre_ble.cpp) --- */
-struct AtorMesures {
-    bool regime_ok, vitesse_ok, temperature_ok, moteur;
-    uint16_t regime;        // tr/min
-    uint16_t vitesse;       // dixièmes de km/h
-    int16_t temperature;    // dixièmes de °C
-    uint16_t seuil;         // tr/min, 0 = jamais rouge
-    uint16_t numero;
-};
-bool ator_decoder(const uint8_t *octets, size_t longueur, AtorMesures &m);
-bool ble_demarrer();                        // pile NimBLE + annonce « Montre Ator »
-void ble_arreter();                         // pile arrêtée complètement
-bool ble_connecte();
-bool ble_actif();                           // Pile Bluetooth du compagnon lancée
-void ble_ecran_change(int ecran);           // notifie ETAT
+void applis_fermer();                       // ferme Cadrans ou AtorSpeed s'ils sont ouverts (verrou LVGL)
+const void *appli_active();                 // application Brookesia ouverte (nullptr = aucune)
 
 /* --- AtorSpeed (montre_atorspeed.cpp : écran ; montre_obd.cpp : module OBD) --- */
 enum class ObdEtat : uint8_t { ARRET, RECHERCHE, CONNEXION, CONTACT_COUPE, LECTURE, PERDU, OCCUPE };
@@ -165,7 +132,7 @@ void veille_eteindre();
 void veille_allumer();
 bool veille_ecran_allume();
 void veille_garder_allume(bool garder);     // débogage
-void veille_suspendre(bool suspendre);      // écran toujours allumé (compagnon Ator ouvert)
+void veille_suspendre(bool suspendre);      // écran toujours allumé (AtorSpeed ouverte)
 // « Au poignet » : l'écran s'éteint au délai normal, mais l'application ouverte reste
 // ouverte (pas de retour au cadran à l'extinction ni au rallumage) et le processeur ne passe pas
 // en veille légère (le Bluetooth continue écran éteint).

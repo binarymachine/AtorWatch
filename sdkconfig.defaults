@@ -114,8 +114,8 @@ CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
-# Bluetooth basse consommation (NimBLE, périphérique seul) pour le
-# compagnon Ator ; la pile n'est démarrée que pendant que l'écran Ator est ouvert.
+# Bluetooth basse consommation (NimBLE) pour AtorSpeed seulement : la pile ne tourne que
+# pendant que l'application est ouverte.
 CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 # AtorSpeed est central (recherche et connexion au module OBD, client GATT).

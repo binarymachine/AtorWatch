@@ -7,13 +7,11 @@ idf_component_register(
         "montre_veille.cpp"
         "montre_debug.cpp"
         "montre_applis.cpp"
-        "montre_ator.cpp"
-        "montre_ble.cpp"
         "montre_faces.cpp"
         "montre_atorspeed.cpp"
         "montre_obd.cpp"
         "reveil_ecran.cpp"
-        "images/img_app_ator.c"
+        "images/img_app_atorspeed.c"   # icône d'AtorSpeed
         "images/img_app_cadrans.c"
         ${MONTRE_FONTS}
     INCLUDE_DIRS "include"
@@ -34,6 +32,5 @@ idf_component_register(
         nvs_flash
         bt
         esp_hw_support
-        storage_service
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

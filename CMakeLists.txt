@@ -8,9 +8,12 @@ add_compile_options(
 )
 
 # Applications de démonstration Waveshare retirées (demande de Steve).
+# La carte microSD ne sert plus (version 3) : service de la carte (storage_service) et historique
+# des conversations sur la carte (chat_history) retirés aussi.
 set(EXCLUDE_COMPONENTS
     ButtonTest Gallery Gravitysphere MusicPlayer Recorder Rtc SpecAnalyzer VideoPlayer
     VibrationTest XiaozhiApp brookesia_app_calculator brookesia_app_squareline_demo draw
+    storage_service chat_history
 )
 
 # Version du programme (description de l'image, « esptool image_info »).

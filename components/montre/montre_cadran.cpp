@@ -3,7 +3,7 @@
  *
  * Le cadran est posé sur le calque « top » de LVGL, au-dessus de l'écran des
  * applications d'origine (Brookesia). Il contient un lv_tileview :
- *   [cadran heure] [(cadran Ator, caché)] [tuile vide]
+ *   [cadran heure] [tuile vide]
  * Glisser vers la gauche amène la tuile vide : le cadran se cache et laisse
  * l'écran des applications d'origine (et ses barres) à sa place.
  * Retour au cadran : glisser vers la droite sur la première page des
@@ -553,7 +553,7 @@ void cadran_afficher()
     if (s_racine == nullptr) {
         return;
     }
-    // Revenir au cadran ferme Cadrans ou Ator (le Bluetooth s'arrête).
+    // Revenir au cadran ferme Cadrans ou AtorSpeed (le Bluetooth s'arrête).
     applis_fermer();
     lv_tileview_set_tile(s_tuiles, s_tuile_heure, LV_ANIM_OFF);
     lv_obj_remove_flag(s_racine, LV_OBJ_FLAG_HIDDEN);

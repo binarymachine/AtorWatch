@@ -112,7 +112,7 @@ namespace esp_brookesia::apps
 
         settings_ui::add_section(list1, "System", style_list_text);
         add_button_with_arrow(&battery, "Power");
-        add_button_with_arrow(LV_SYMBOL_SD_CARD, "Storage");
+        // Page « Storage » (carte microSD) retirée : la carte ne sert plus.
 
         settings_ui::add_section(list1, "More", style_list_text);
         add_button_with_arrow(&info, "About");
@@ -198,10 +198,6 @@ namespace esp_brookesia::apps
         {
             lv_async_call(open_page_async_cb, (void *)"Power");
         }
-        else if (strcmp(txt, "Storage") == 0)
-        {
-            lv_async_call(open_page_async_cb, (void *)"Storage");
-        }
         else if (strcmp(txt, "About") == 0)
         {
             lv_async_call(open_page_async_cb, (void *)"About");
@@ -235,11 +231,6 @@ namespace esp_brookesia::apps
             active_page = ActivePage::Power;
             PowerPage::requestInstance(false, false)->run();
         }
-        else if (strcmp(page_name, "Storage") == 0)
-        {
-            active_page = ActivePage::Storage;
-            StoragePage::requestInstance(false, false)->run();
-        }
         else if (strcmp(page_name, "About") == 0)
         {
             active_page = ActivePage::About;
@@ -262,9 +253,6 @@ namespace esp_brookesia::apps
             break;
         case ActivePage::Power:
             PowerPage::requestInstance(false, false)->close();
-            break;
-        case ActivePage::Storage:
-            StoragePage::requestInstance(false, false)->close();
             break;
         case ActivePage::About:
             AboutPage::requestInstance(false, false)->close();

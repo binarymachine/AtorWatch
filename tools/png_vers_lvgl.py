@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Convertit une image PNG en image C pour LVGL 9 (ARGB8888), sans la redessiner.
-Exemple : python3 tools/png_vers_lvgl.py source.png 112 img_app_ator sortie.c"""
+Exemple : python3 tools/png_vers_lvgl.py source.png 112 img_app_atorspeed sortie.c"""
 import sys
 from PIL import Image
 

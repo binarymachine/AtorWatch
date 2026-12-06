@@ -1,4 +1,5 @@
-set(MAIN_REQUIRES bsp_extra Settings chat_history storage_service system_status montre)
+# Version 3 : plus de carte microSD (storage_service, chat_history).
+set(MAIN_REQUIRES bsp_extra Settings system_status montre)
 
 idf_component_register(
     SRCS "main.cpp"

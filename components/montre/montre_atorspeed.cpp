@@ -1,5 +1,5 @@
 /*
- * Application « AtorSpeed » (même icône qu'Ator).
+ * Application « AtorSpeed ».
  * Un compte-tours rond qui ne montre qu'une chose : le régime du moteur, lu
  * le plus vite possible sur un module OBD « ELM327 » en Bluetooth basse
  * consommation (montre_obd.cpp), trouvé tout seul, sans question.
@@ -36,7 +36,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 
-LV_IMAGE_DECLARE(img_app_ator);   // même icône qu'Ator (demande de Steve)
+LV_IMAGE_DECLARE(img_app_atorspeed);   // icône d'AtorSpeed
 LV_FONT_DECLARE(dseg7_64);
 
 namespace montre {
@@ -252,7 +252,7 @@ const char *texte_etat(ObdEtat e)
     case ObdEtat::CONNEXION: return "Connexion…";
     case ObdEtat::CONTACT_COUPE: return "Contact coupé ?";
     case ObdEtat::PERDU: return "Module perdu,\nnouvelle recherche…";
-    case ObdEtat::OCCUPE: return "Module occupé ?\nFermez Ator sur le téléphone";
+    case ObdEtat::OCCUPE: return "Module occupé ?\nFermez l'appli OBD du téléphone";
     case ObdEtat::LECTURE: return "";
     case ObdEtat::ARRET:
     default: return "Bluetooth arrêté";
@@ -261,7 +261,7 @@ const char *texte_etat(ObdEtat e)
 
 class AppAtorSpeed : public esp_brookesia::systems::phone::App {
 public:
-    AppAtorSpeed() : App("AtorSpeed", &img_app_ator, true, false, false) {}
+    AppAtorSpeed() : App("AtorSpeed", &img_app_atorspeed, true, false, false) {}
 
     bool run() override
     {

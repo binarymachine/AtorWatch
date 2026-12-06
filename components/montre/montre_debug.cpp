@@ -13,7 +13,6 @@
  *   pmu               registres de l'AXP2101 (lecture seule)
  *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
  *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
- *   ator mode -1|0|1  Écran de départ, compagnon ou autre mode d'Ator
  *   reveil [double|simple|jamais]   Réveil par l'écran, réveils du jour
  *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
  *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
@@ -54,7 +53,6 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "system_status.hpp"
-#include "storage_service.h"
 #include "esp_bt.h"
 #include "esp_wifi.h"
 
@@ -155,9 +153,8 @@ void doigt(int32_t x0, int32_t y0, int32_t x1, int32_t y1, int lectures)
 // Position des icônes sur la 1re page des applications (vérifiée sur capture).
 constexpr int32_t ICONE_Y = 120;
 constexpr int32_t ICONE_CADRANS_X = 205;
-constexpr int32_t ICONE_ATOR_X = 340;
-constexpr int32_t ICONE_ATORSPEED_X = 70;     // 4e icône (2e rangée)
-constexpr int32_t ICONE_ATORSPEED_Y = 270;
+constexpr int32_t ICONE_ATORSPEED_X = 340;    // 3e icône (1re rangée)
+constexpr int32_t ICONE_ATORSPEED_Y = 120;
 
 // Commandes ajoutées par d'autres composants.
 struct CommandeAjoutee {
@@ -486,7 +483,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir ator|cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, ator ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -610,13 +607,7 @@ void executer(char *ligne)
             printf("DIAG axp2101 80=%02X 90=%02X 91=%02X\n", v[0], v[1], w);
         }
         veille_diag(stdout);
-        // Carte microSD (alimentée par VCC3V3, sans interrupteur) : montée ou non ; Bluetooth ; Wi-Fi.
-        storage_service_info_t sd = {};
-        if (storage_service_get_info(&sd) == ESP_OK) {
-            static const char *const ETATS_SD[] = {"non initialisee", "non montee", "montage", "montee", "ejection", "erreur"};
-            printf("DIAG carte_sd etat=%s baux=%lu\n", sd.state <= 5 ? ETATS_SD[sd.state] : "?",
-                   static_cast<unsigned long>(sd.active_leases));
-        }
+        // Bluetooth ; Wi-Fi (plus de carte microSD depuis la version 3).
         wifi_mode_t mode_wifi = WIFI_MODE_NULL;
         const esp_err_t err_wifi = esp_wifi_get_mode(&mode_wifi);
         printf("DIAG bluetooth controleur=%d (0 absent, 1 initialise, 2 actif) wifi=%s mode=%d\n",
@@ -719,67 +710,16 @@ void executer(char *ligne)
         pct = std::atoi(arg);
         avec_lvgl([] { cadran_simuler_batterie(pct); });
         printf("OK simuler_batterie %d\n", pct);
-    } else if (est("ator") && arg != nullptr) {
-        // ator ralenti|route|rouge|arret|hex <24 chiffres>|connecte|deconnecte|ecran <0-2>
-        static const uint8_t VECTEURS[4][12] = {
-            {0x01, 0x0F, 0x5C, 0x03, 0x00, 0x00, 0x4D, 0x03, 0xAC, 0x0D, 0x01, 0x00},
-            {0x01, 0x0F, 0x2E, 0x09, 0x69, 0x03, 0x89, 0x03, 0xAC, 0x0D, 0x02, 0x00},
-            {0x01, 0x0B, 0x88, 0x0E, 0x54, 0x04, 0x00, 0x00, 0xAC, 0x0D, 0xFF, 0xFF},
-            {0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0xC9, 0xFF, 0xA0, 0x0F, 0x07, 0x00},
-        };
-        static const char *const NOMS[4] = {"ralenti", "route", "rouge", "arret"};
-        bool fait = false;
-        for (int i = 0; i < 4; ++i) {
-            if (arg_est(NOMS[i])) {
-                ator_simuler_connexion(true);
-                ator_injecter(VECTEURS[i], 12);
-                fait = true;
-            }
-        }
-        if (std::strncmp(arg, "hex ", 4) == 0) {
-            uint8_t o[20];
-            size_t n = 0;
-            for (const char *p = arg + 4; *p && n < sizeof(o);) {
-                while (*p == ' ') ++p;
-                if (!p[0] || !p[1]) break;
-                char h[3] = {p[0], p[1], 0};
-                o[n++] = static_cast<uint8_t>(std::strtoul(h, nullptr, 16));
-                p += 2;
-            }
-            ator_simuler_connexion(true);
-            ator_injecter(o, n);
-            fait = true;
-        } else if (arg_est("connecte")) {
-            ator_simuler_connexion(true);
-            fait = true;
-        } else if (arg_est("deconnecte")) {
-            ator_simuler_connexion(false);
-            fait = true;
-        } else if (std::strncmp(arg, "ecran ", 6) == 0) {
-            static int e;
-            e = std::atoi(arg + 6);
-            avec_lvgl([] { ator_ecran(e); });
-            fait = true;
-        } else if (std::strncmp(arg, "mode ", 5) == 0) {
-            static int m;
-            m = std::atoi(arg + 5);
-            avec_lvgl([] { ator_choisir(m); });
-            printf("ATOR mode=%d\n", ator_mode_actif());
-            fait = true;
-        }
-        printf(fait ? "OK ator\n" : "ERREUR ator : ralenti|route|rouge|arret|hex ..|connecte|deconnecte|ecran n\n");
     } else if (est("atorspeed") && arg != nullptr) {
         atorspeed_commande(arg);
-    } else if (est("ouvrir") && (arg_est("ator") || arg_est("cadrans") || arg_est("atorspeed"))) {
+    } else if (est("ouvrir") && (arg_est("cadrans") || arg_est("atorspeed"))) {
         // Toucher virtuel sur l'icône (page des applications)
         avec_lvgl([] { cadran_page(1); });
         vTaskDelay(pdMS_TO_TICKS(300));
         if (arg_est("cadrans")) {
             doigt(ICONE_CADRANS_X, ICONE_Y, ICONE_CADRANS_X, ICONE_Y, 3);
-        } else if (arg_est("atorspeed")) {
-            doigt(ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, 3);
         } else {
-            doigt(ICONE_ATOR_X, ICONE_Y, ICONE_ATOR_X, ICONE_Y, 3);
+            doigt(ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, ICONE_ATORSPEED_X, ICONE_ATORSPEED_Y, 3);
         }
         printf("OK ouvrir\n");
     } else if (est("heure") && arg != nullptr) {

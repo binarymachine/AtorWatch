@@ -112,7 +112,6 @@ esp_brookesia::systems::phone::App *appli_cadrans()
     return s_cadrans;
 }
 
-bool ator_fermer_si_ouvert(); // montre_ator.cpp
 bool atorspeed_fermer_si_ouvert(); // montre_atorspeed.cpp
 
 void applis_fermer()
@@ -120,7 +119,6 @@ void applis_fermer()
     if (s_cadrans != nullptr && appli_active() == s_cadrans) {
         s_cadrans->fermer();
     }
-    ator_fermer_si_ouvert();
     atorspeed_fermer_si_ouvert();
 }
 

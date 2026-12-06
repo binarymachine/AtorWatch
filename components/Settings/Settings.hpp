@@ -13,7 +13,6 @@
 #include "./ui/DisplayPage.hpp"
 #include "./ui/PowerPage.hpp"
 #include "./ui/SoundPage.hpp"
-#include "./ui/StoragePage.hpp"
 #include "./ui/WlanPage.hpp"
 
 namespace esp_brookesia::apps
@@ -50,7 +49,6 @@ namespace esp_brookesia::apps
             Sound,
             Display,
             Power,
-            Storage,
             About,
         };
 

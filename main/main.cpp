@@ -21,8 +21,6 @@
 #include "Settings.hpp"
 #include "bsp_board_extra.h"
 #include "montre.hpp"
-#include "chat_history.h"
-#include "storage_service.h"
 #include "system_status.hpp"
 
 #ifdef ESP_UTILS_LOG_TAG
@@ -252,17 +250,9 @@ extern "C" void app_main(void)
     ESP_UTILS_CHECK_ERROR_EXIT(init_nvs(), "Initialize NVS failed");
     // Fuseau de Paris et heure reprise de la RTC, avant le Wi-Fi.
     montre::temps_init();
-    update_startup_screen("Preparing storage...", 20);
-    ESP_UTILS_CHECK_ERROR_EXIT(
-        storage_service_init(), "Initialize SD storage service failed"
-    );
-    update_startup_screen("Loading saved data...", 30);
-    const esp_err_t chat_history_result = chat_history_init();
-    if (chat_history_result != ESP_OK) {
-        ESP_UTILS_LOGW(
-            "AIChats history unavailable: %s", esp_err_to_name(chat_history_result)
-        );
-    }
+    // Plus de carte microSD (version 3) : ni service de stockage, ni
+    // historique des conversations sur la carte. Les broches de la carte (GPIO1 CMD, GPIO2 CLK,
+    // GPIO3 D0) ne sont plus configurées : elles restent en entrée, comme au démarrage de la puce.
 
     update_startup_screen("Loading resources...", 40);
     const esp_err_t spiffs_result = bsp_spiffs_mount();
@@ -326,7 +316,7 @@ extern "C" void app_main(void)
     }
 
     update_startup_screen("Loading apps...", 65);
-    // Quatre applications seulement : Réglages, Cadrans, Ator et AtorSpeed.
+    // Trois applications seulement : Réglages, Cadrans et AtorSpeed.
     // Les applications de démonstration Waveshare sont retirées
     // de la compilation (EXCLUDE_COMPONENTS dans CMakeLists.txt).
     ESP_UTILS_CHECK_FALSE_EXIT(
@@ -337,11 +327,7 @@ extern "C" void app_main(void)
         install_app(phone, montre::appli_cadrans(), "Cadrans"),
         "Install Cadrans failed"
     );
-    ESP_UTILS_CHECK_FALSE_EXIT(
-        install_app(phone, montre::appli_ator(), "Ator"),
-        "Install Ator failed"
-    );
-    // AtorSpeed (compte-tours par un module OBD Bluetooth), même icône qu'Ator.
+    // AtorSpeed (compte-tours par un module OBD Bluetooth).
     ESP_UTILS_CHECK_FALSE_EXIT(
         install_app(phone, montre::appli_atorspeed(), "AtorSpeed"),
         "Install AtorSpeed failed"
