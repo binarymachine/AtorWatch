@@ -1,14 +1,13 @@
 # AtorWatch
 
 Programme pour la montre **Waveshare ESP32-S3-Touch-AMOLED-2.06** : sept cadrans, un menu simple en
-français, un compagnon de l'application **Ator** et **AtorSpeed**, un compte-tours qui lit le régime du
-moteur directement sur un module OBD Bluetooth.
+français, un réveil de l'écran au choix (tapoter deux fois, geste du poignet ou bouton seulement) et
+**AtorSpeed**, un compte-tours qui lit le régime du moteur directement sur un module OBD Bluetooth.
 
 <p align="center">
-  <img src="photos/montre-sur-la-table.jpg" width="24%" alt="La montre sur la table, cadran Classique">
-  <img src="photos/montre-dans-la-main.jpg" width="24%" alt="La montre dans la main, cadran Grand numérique">
-  <img src="photos/compagnon-ator-de-biais.jpg" width="24%" alt="Le compagnon d'Ator : régime du moteur en rouge">
-  <img src="photos/atorspeed-et-modules-obd.jpg" width="24%" alt="AtorSpeed au milieu de modules OBD ELM327">
+  <img src="photos/montre-sur-la-table.jpg" width="30%" alt="La montre sur la table, cadran Classique">
+  <img src="photos/montre-dans-la-main.jpg" width="30%" alt="La montre dans la main, cadran Grand numérique">
+  <img src="photos/atorspeed-et-modules-obd.jpg" width="30%" alt="AtorSpeed au milieu de modules OBD Bluetooth">
 </p>
 
 *Photos de la montre ; l'image de l'écran est une vraie capture de la montre, incrustée sur la photo.*
@@ -17,27 +16,56 @@ moteur directement sur un module OBD Bluetooth.
 
 Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
 (Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
-Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **2.1** (03/12/2026) : **sommeil profond
-corrigé** (en 2.0, sur batterie, la montre redémarrait aussitôt au lieu de dormir) et sans coupure de
-l'alimentation de l'écran (elle coûtait environ 10 mA) ; économies écran éteint en plus (broches de l'écran et
-du son tenues pendant la veille, sorties inutilisées du circuit d'alimentation coupées, tactile en veille tout
-de suite) et historique de la batterie gardé pendant le sommeil profond.
-Version 2.0 : batterie qui tient enfin écran éteint, réveil par double appui du premier coup, sommeil profond,
-cadrans sur fond noir.
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **3.0** (06/12/2026) : voir
+« Version 3.0 » juste en dessous.
+
+Versions précédentes : **2.1** (03/12/2026) : sommeil profond corrigé, économies écran éteint en plus,
+historique de la batterie gardé pendant le sommeil profond. **2.0** : batterie qui tient enfin écran éteint,
+réveil par double appui du premier coup, cadrans sur fond noir.
+
+## Version 3.0
+
+Ce qui change :
+
+- **Réglage « Réveil »** (Settings › Display › Montre), trois choix : **Tapoter deux fois** (par défaut,
+  comme avant), **Geste du poignet** ou **Bouton seulement**. Les boutons PWR et BOOT rallument toujours
+  l'écran. Hors « Tapoter deux fois », l'écran tactile ne réveille plus rien écran éteint (une manche qui
+  frotte ne rallume plus l'écran) : le contrôleur tactile est mis en hibernation.
+- **Geste du poignet** : la montre s'allume quand on la tient face à soi un instant. Elle doit **arriver**
+  en position : une montre déjà tournée vers soi (avant-bras posé sur un bureau, mains sur le volant) ne
+  s'allume pas quand elle bouge un peu. Au réglage, l'écran s'est allumé **5 regards sur 6**. C'est le
+  capteur de mouvement de la montre qui la réveille ; il ne tourne que dans ce réglage, écran éteint.
+- **Plus de sommeil profond automatique** : il consommait plus que la veille légère sur une nuit mesurée.
+  La montre reste en veille légère écran éteint. Le sommeil profond reste possible pour des essais, par
+  l'outil USB seulement. L'interrupteur et le délai du sommeil profond ont quitté les Réglages.
+- **Autonomie au poignet** : environ **6 % de batterie en 10 h** avec le réveil en tapotant l'écran, soit
+  environ **une semaine**.
+- **Heure** : à chaque rallumage de l'écran, l'heure est remise sur l'horloge RTC de la montre si elle a
+  dérivé (sans sommeil profond, la montre ne redémarre plus la nuit et l'horloge interne dérive en veille).
+- **Rallumage** : la lumière de l'écran ne revient qu'une fois l'heure à jour dessinée (avant, l'heure de
+  l'extinction se voyait un instant).
+- **AtorSpeed** : une trame manquée ne fait plus retomber l'aiguille. Le dernier régime reste affiché jusqu'à
+  ce que le module se taise vraiment ; « ---- » seulement quand le contact est coupé.
+- **Retirés** : la carte microSD (plus rien ne s'en sert ; la page Settings › Storage est retirée) et
+  l'application qui affichait au poignet les mesures envoyées par un téléphone (le menu n'a plus que trois
+  icônes).
+- **Batterie** : la page Settings › Power & Network › Battery n'a plus de phrase sous « Recharge rapide » (elle
+  se superposait) ; le détail de la batterie du cadran n'a plus la ligne qui comparait avec l'estimation de
+  la puce.
+
+Limites connues de la 3.0 :
+
+- Un geste **très lent** ne réveille pas le capteur de mouvement : l'écran reste éteint. Il suffit de refaire
+  le geste un peu plus franchement, ou d'appuyer sur PWR.
+- **Au volant**, l'essai du geste du poignet est en cours.
+- Les réglages gardés dans la montre sont repris : « Double appui » et « Simple appui » deviennent
+  « Tapoter deux fois », « Jamais » devient « Bouton seulement ».
 
 ## À quoi sert le projet
 
 - Donner à la montre un vrai cadran de montre, lisible et économe, au lieu de l'écran de démonstration d'origine.
-- Afficher au poignet ce que l'application Ator du téléphone envoie (régime, vitesse, température du moteur).
 - Avoir un compte-tours au poignet qui lit lui-même le module OBD de la voiture, avec une alerte « changez de rapport ».
 
-### Ator
-
-[Ator](https://steve-colinet.fr/projets/ator) est une application Android qui lit les informations d'une
-voiture par un module OBD et aide à repérer des pannes. Liens :
-[fiche du projet Ator](https://steve-colinet.fr/projets/ator) ·
-[page d'Ator sur steve-colinet.fr](https://steve-colinet.fr/ator) ·
-[Ator sur le Store du site](https://steve-colinet.fr/store/ator).
 AtorWatch est présenté sur [steve-colinet.fr/projets/atorwatch](https://steve-colinet.fr/projets/atorwatch).
 
 ## Le matériel
@@ -50,7 +78,7 @@ AtorWatch est présenté sur [steve-colinet.fr/projets/atorwatch](https://steve-
   batterie lithium-polymère 3,7 V à **2 fils**, branchée sur le connecteur « BAT » de la carte (vérifier le
   connecteur et la polarité avant de brancher). La place libre dans le boîtier fait environ
   **35 × 25 mm** (le haut-parleur prend le fond). **400 mAh conseillés.**
-- **Pour AtorSpeed** : un module OBD « ELM327 » en **Bluetooth basse consommation** (BLE). L'ESP32-S3 n'a pas
+- **Pour AtorSpeed** : un module OBD (compatible ELM327) en **Bluetooth basse consommation** (BLE). L'ESP32-S3 n'a pas
   le Bluetooth classique : un module seulement Bluetooth classique ou Wi-Fi ne marche pas avec la montre.
 
 <p align="center">
@@ -61,9 +89,9 @@ AtorWatch est présenté sur [steve-colinet.fr/projets/atorwatch](https://steve-
 
 ## Les applications
 
-Le menu des applications n'a que quatre icônes : **Settings** (réglages), **Cadrans**, **Ator** et **AtorSpeed**.
+Le menu des applications n'a que trois icônes : **Settings** (réglages), **Cadrans** et **AtorSpeed**.
 
-<p align="center"><img src="captures/menu.png" width="200" alt="Menu à quatre icônes"></p>
+<p align="center"><img src="captures/menu.png" width="200" alt="Menu à trois icônes"></p>
 
 ### Cadrans
 
@@ -101,12 +129,11 @@ Internet (`pool.ntp.org`). Sans Wi-Fi, l'outil USB met la montre à l'heure de l
 change pas).
 
 **Économies de batterie** : l'écran s'éteint après le délai réglé (10 secondes par défaut) ou par **PWR** ;
-il se rallume par **PWR**, **BOOT** ou un **double appui** sur l'écran, toujours sur le cadran. Écran éteint et
-sur batterie seulement, le processeur passe en veille légère. Le son (canaux I2S, codec, micros, ampli) dort tant
-qu'aucune application ne joue de son ; le capteur de mouvement est arrêté (rien ne s'en sert).
-Après **2 heures** écran éteint sur batterie (réglable), la montre passe en **sommeil profond** : elle se
-réveille par **PWR** ou **BOOT** et redémarre en 3 s environ, écran allumé, à l'heure (horloge RTC).
-Pas de sommeil profond pendant la charge, ni pendant que le compagnon d'Ator ou AtorSpeed utilise le Bluetooth.
+il se rallume par **PWR**, **BOOT**, et selon le réglage **Réveil** par un **double appui** sur l'écran ou par
+le **geste du poignet**, toujours sur le cadran. Écran éteint et sur batterie seulement, le processeur passe en
+veille légère. Le son (canaux I2S, codec, micros, ampli) dort tant qu'aucune application ne joue de son ; le
+capteur de mouvement est arrêté, sauf dans le réglage « Geste du poignet » (accéléromètre seul, en basse
+consommation). Depuis la version 3.0, la montre ne passe plus seule en **sommeil profond**.
 
 **Autonomie (version 2.0)** : avant, la veille légère ne se faisait jamais (le canal I2S du son, ouvert au
 démarrage, gardait un verrou de gestion d'énergie, et la tâche de l'interface tournait toutes les 1 à 2 ms
@@ -117,33 +144,42 @@ avec environ une sortie de veille par seconde ; la consommation réelle sur batt
 rallumage de 340 ms et, mesuré le 03/12 sur batterie, fait consommer **environ 10 mA de plus** (les broches
 restent reliées à l'écran non alimenté) ; l'écran est seulement mis en sommeil.
 
-**Sommeil profond (corrigé en 2.1)** : en 2.0, sur batterie, la veille légère automatique (gestion d'énergie
-d'ESP-IDF) réarmait sa propre minuterie de réveil pendant une courte attente placée après le réglage des
-sources de réveil : le sommeil profond partait avec une minuterie de quelques millisecondes et la montre
-redémarrait 0 à 1 s plus tard (vu toutes les 2 h dans `batterie_hist`, `dormi_s` = 0 ou 1). Sur USB il n'y a
-pas de veille légère : les essais passaient. Depuis la 2.1, la veille légère est interdite dès le début de
-l'endormissement et les sources de réveil sont réglées en tout dernier. Essai sur USB dans les conditions de la
-batterie : `essai_profond 120 ls` (veille légère active avant) dort bien 120 s.
+**Sommeil profond (essais seulement depuis la 3.0)** : `essai_profond <s>` endort la montre tout de suite,
+réveil par une minuterie, PWR ou BOOT ; `sommeil marche` remet le sommeil profond automatique pour un essai,
+jusqu'au prochain démarrage (rien n'est gardé). Pendant le sommeil profond, l'écran reste alimenté mais en
+sommeil, les sorties inutilisées du circuit d'alimentation restent coupées et les broches sans usage sont
+isolées. Seuls PWR et BOOT réveillent d'un sommeil profond (pas le tactile ni le geste).
 
 **Réglages ajoutés** (en français) :
 
 - Settings › Display › **Montre** : **Extinction de l'écran** (5 s, 10 s, 15 s, 30 s, 1 min, 5 min, Jamais),
-  **Réveil par l'écran** (Double appui, Simple appui, Jamais), **Sommeil profond après** (30 minutes, 1 heure,
-  **2 heures** par défaut, 4 heures, Jamais), **Heure par Internet chaque nuit (4 h)** (arrêt par défaut) et
-  **Réveils aujourd'hui** ;
+  **Réveil** (Tapoter deux fois, Geste du poignet, Bouton seulement), **Heure par Internet chaque nuit (4 h)**
+  (arrêt par défaut) et **Réveils aujourd'hui** (boutons, écran, poignet ; contacts et gestes ignorés) ;
 - Settings › Power & Network › Battery : **Tension** de la batterie et **Recharge rapide** (400 mA au lieu de
   200 mA). **La recharge rapide ne convient qu'à une batterie d'au moins 400 mAh** ; sinon, laisser 200 mA.
   Aussi : **Jauge puce**, **Par tension**, **Source** et le bouton **Nouvelle batterie**.
 
-**Réveil par double appui** : écran éteint, un seul toucher ne rallume plus l'écran (un pull ou une manche qui
-frotte le rallumait sans cesse). Il faut deux appuis courts et nets au même endroit : chacun de 350 ms au plus,
-le 2e moins de 500 ms après le 1er. Un contact qui dure plus de 600 ms ou qui glisse est ignoré. Rallumé par
-l'écran sans vrai appui ensuite, l'écran se rééteint après 3 s. « Simple appui » garde l'ancien comportement,
-« Jamais » laisse seulement PWR et BOOT. Les réveils du jour (boutons, écran, contacts ignorés) sont comptés.
+<p align="center"><img src="captures/reglages-reveil.png" width="200" alt="Settings › Display : réglage Réveil"></p>
+
+**Réveil « Tapoter deux fois »** : écran éteint, un seul toucher ne rallume pas l'écran (un pull ou une manche
+qui frotte le rallumait sans cesse). Il faut deux appuis courts et nets au même endroit : chacun de 350 ms au
+plus, le 2e moins de 500 ms après le 1er. Un contact qui dure plus de 600 ms ou qui glisse est ignoré. Rallumé
+par l'écran sans vrai appui ensuite, l'écran se rééteint après 3 s. Les réveils du jour (boutons, écran,
+poignet, contacts et gestes ignorés) sont comptés.
 Depuis la version 2.0, l'écran éteint n'est plus interrogé 10 fois par seconde : la broche d'interruption du
 contrôleur tactile réveille la montre, puis l'écran est lu toutes les 20 ms pendant le geste. Un appui très
 bref, déjà levé quand on lit l'écran, compte quand même : **deux appuis suffisent** (il en fallait parfois trois).
 Un contact qui dure (un pull) n'est relu que toutes les 250 ms jusqu'à ce qu'il se lève.
+
+**Réveil « Geste du poignet »** : écran éteint, le capteur de mouvement (QMI8658, accéléromètre seul en basse
+consommation) réveille le processeur quand la montre bouge. La montre lit alors l'accélération un court
+instant : l'écran ne s'allume que si elle **arrive** face au visage (écran vers le haut, haut de l'écran relevé
+vers soi, pas trop penchée sur le côté) et y reste **immobile** quelques mesures de suite. Si elle était déjà
+dans cette position au début du mouvement (bras posé, mains sur le volant), le geste est ignoré. Allumée par le
+geste, l'écran se rééteint après 3 s si on ne le touche pas. Les seuils se règlent par l'outil USB
+(`geste seuils`) et sont gardés dans la montre.
+
+**Réveil « Bouton seulement »** : seuls PWR et BOOT rallument l'écran.
 
 **Batterie** : la jauge du circuit d'alimentation (AXP2101) peut se tromper, surtout avec une nouvelle batterie.
 La montre calcule aussi un pourcentage à partir de la tension (courbe d'une batterie LiPo 4,2 V au repos,
@@ -153,31 +189,17 @@ débranchée) et l'affiche à la place de la jauge quand, au repos, l'écart dé
 (sans toucher à la tension de fin de charge ni au courant de charge). Le journal donne la tension et les deux
 pourcentages toutes les 5 minutes ; les dernières 24 h restent en mémoire (`batterie_hist`).
 
-### Compagnon d'Ator
-
-L'application **Ator** de la montre affiche ce que l'application Ator du téléphone lui envoie en Bluetooth :
-trois écrans, **régime** (en rouge au-dessus du seuil choisi dans Ator), **vitesse** et **température** du
-moteur. Glisser à gauche ou à droite pour changer d'écran ; « - » veut dire « valeur inconnue ».
-
-| Régime | Au-dessus du seuil | Vitesse | Température | Pas de téléphone | Téléphone sans mesure |
-|:---:|:---:|:---:|:---:|:---:|:---:|
-| <img src="captures/ator/1-regime.png" width="120"> | <img src="captures/ator/regime-zone-rouge.png" width="120"> | <img src="captures/ator/2-vitesse.png" width="120"> | <img src="captures/ator/3-temperature.png" width="120"> | <img src="captures/ator/non-connecte.png" width="120"> | <img src="captures/ator/en-attente.png" width="120"> |
-
-- Le Bluetooth de la montre ne tourne que pendant que cet écran est ouvert, et l'écran reste allumé tout ce temps.
-- « Ator non connecté » : aucun téléphone ; « En attente d'Ator » : téléphone connecté, mais aucune mesure depuis 3 s.
-- **BOOT** (ou **PWR**) ramène au cadran et coupe le Bluetooth.
-
 ### AtorSpeed : compte-tours
 
-**AtorSpeed** ne fait qu'une chose : afficher le **régime du moteur**, le plus vite possible, en lisant
-lui-même un module OBD Bluetooth basse consommation : le téléphone n'est pas nécessaire.
+**AtorSpeed** est un projet libre qui ne fait qu'une chose : afficher le **régime du moteur**, le plus vite
+possible, en lisant lui-même un module OBD Bluetooth basse consommation : le téléphone n'est pas nécessaire.
 
 | Recherche | Lecture | Seuil à 5000 | Alerte | Module perdu | Échelle à 7000 | Échelle à 9000 | Contact coupé |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | <img src="captures/atorspeed/1-recherche.png" width="95"> | <img src="captures/atorspeed/2-lecture.png" width="95"> | <img src="captures/atorspeed/3-seuil-5000.png" width="95"> | <img src="captures/atorspeed/5-alerte.png" width="95"> | <img src="captures/atorspeed/6-module-perdu.png" width="95"> | <img src="captures/atorspeed/7-max-7000.png" width="95"> | <img src="captures/atorspeed/8-max-9000.png" width="95"> | <img src="captures/atorspeed/9-contact-coupe.png" width="95"> |
 
-- **Connexion toute seule** : à l'ouverture, la montre cherche un module « ELM327 » en Bluetooth basse
-  consommation (clones courants : services FFF0, FFE0 ou 18F0), se connecte au plus proche et le retient
+- **Connexion toute seule** : à l'ouverture, la montre cherche un module OBD compatible ELM327 en Bluetooth basse
+  consommation (services FFF0, FFE0 ou 18F0), se connecte au plus proche et le retient
   pour la fois suivante. Le Bluetooth ne tourne que pendant qu'AtorSpeed est ouverte.
 - **Seulement des commandes ELM327 publiques** : `ATZ`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATSP0`, `ATAT2`
   (ou `ATAT1`), `ATDPN`, puis `01 0C` (régime moteur, norme SAE J1979) en boucle. Une requête à la fois.
@@ -189,8 +211,11 @@ lui-même un module OBD Bluetooth basse consommation : le téléphone n'est pas 
   250 tr/min ; au-delà du maximum, il revient à 2000 tr/min. Le seuil est gardé.
 - **Alerte « changez de rapport »** : au-dessus du seuil, l'écran entier clignote en rouge 5 fois par seconde,
   avec un bip court à chaque éclat.
+- **Trame manquée** : depuis la 3.0, une mauvaise réponse isolée du module (NO DATA, STOPPED, erreur) ne fait
+  plus retomber l'aiguille. Une fois le régime lu, « contact coupé » n'arrive qu'après 3 mauvaises réponses de
+  suite ou 2 s sans régime ; en attendant, chiffres, aiguille, alerte et bip restent sur la dernière valeur.
 - Messages : « Recherche du module… », « Connexion… », « Contact coupé ? », « Module perdu, nouvelle
-  recherche… », « Module occupé ? Fermez Ator sur le téléphone » (un module ne sert qu'à un appareil à la fois).
+  recherche… », « Module occupé ? Fermez l'appli OBD du téléphone » (un module ne sert qu'à un appareil à la fois).
 - **BOOT** ramène au cadran (Bluetooth et son coupés).
 
 Mesuré avec le faux module du Mac (voir plus bas) : **3,4 lectures par seconde** quand le module répond en
@@ -312,28 +337,51 @@ sh tools/montre.sh suite "ouvrir atorspeed" pause=2 capture=x.png "page heure"  
 sh tools/montre.sh aide                       # liste des commandes
 ```
 
-Autres commandes : `simuler_batterie <0-100>|-1`, `ouvrir cadrans|ator|atorspeed`, `redemarrer` ;
-pour le compagnon : `ator ralenti|route|rouge|arret` (mesures d'exemple), `ator connecte|deconnecte`,
-`ator ecran 0|1|2` ; pour AtorSpeed : `atorspeed info` (lectures par seconde, seuil, maximum, bips),
-`atorspeed regime <n>|reel` (régime simulé), `atorspeed toucher`, `atorspeed seuil <n>`, `atorspeed max <n>`,
+Autres commandes : `simuler_batterie <0-100>|-1`, `ouvrir cadrans|atorspeed`, `redemarrer` ;
+pour AtorSpeed : `atorspeed info` (lectures par seconde, seuil, maximum, bips, trames manquées),
+`atorspeed regime <n>|reel` (régime simulé), `atorspeed trou <ms> [muet]` (trames manquées simulées pendant
+`atorspeed regime`), `atorspeed toucher`, `atorspeed seuil <n>`, `atorspeed max <n>`,
 `atorspeed defaut` (3500 / 5000), `atorspeed amplitude <0-9000>` (volume du bip, non gardé),
-`atorspeed oublier` (oublie le module retenu) ; réveil et batterie : `reveil [double|simple|jamais]`,
+`atorspeed oublier` (oublie le module retenu) ; réveil et batterie : `reveil [tapoter|poignet|bouton]`,
 `contact 150 150 150` (double appui virtuel écran éteint), `contact 900` (contact long), `contact_glisse 300 150`,
 `batterie_journal`, `batterie_hist` ; énergie : `pm` (verrous de gestion d'énergie, temps par mode), `veille`
 (part du temps en veille légère depuis la mesure précédente, sorties de veille par seconde, durée du dernier
-rallumage), `minuteries`, `sommeil [<minutes>]` (0 = jamais), `essai_profond <s> [ls]` (sommeil profond tout de suite,
+rallumage), `minuteries`, `sommeil marche [<minutes>]|arret` (essai, perdu au prochain démarrage),
+`essai_profond <s> [ls]` (sommeil profond tout de suite,
 réveil par une minuterie après `<s>` s ; l'USB se coupe pendant ce temps ; `ls` : veille légère active pendant
 8 s avant, comme sur batterie), `wifi_jour [0|1|maintenant]`,
 `style_essai <n>|-1` (montre un cadran sans changer le choix gardé), `broches` (configuration des broches
-INT du tactile, BOOT et PWR : type d'interruption, réveil), `diag` (registres de sommeil du tactile, du son, du
-capteur de mouvement et du circuit d'alimentation, état de la carte microSD, du Bluetooth et du Wi-Fi, et
+INT du tactile, BOOT, PWR et INT du capteur de mouvement : type d'interruption, réveil), `diag` (registres de
+sommeil du tactile, du son, du capteur de mouvement et du circuit d'alimentation, état du Bluetooth et du Wi-Fi, et
 statistiques des veilles légères depuis l'appel précédent : nombre, cause du réveil, temps éveillé), `taches`
 (tâches et temps de calcul depuis l'appel précédent), `eco [broches|rails|tactile 0|1|defaut]` (économies écran
 éteint, une par une, gardées dans la montre ; toutes actives par défaut), `cycles <n>` puis `cycles` (n cycles
 éteindre / rallumer sans lumière, vérifiés : broche INT du tactile, circuit d'alimentation, signal TE de
 l'écran ; résultat), `te` (fronts du signal TE de l'écran en 200 ms : 24 écran allumé, 0 en sommeil).
-`batterie_hist` a deux colonnes de plus : `evenement` (`avant_sommeil_profond`, `reveil_sommeil_profond`) et
-`dormi_s` (durée du sommeil profond). Dans `suite`, `lire=<s>` attend en écrivant le journal. Essais sans la montre : `sh tests/test_reveil_batterie.sh`.
+`batterie_hist` a les colonnes `evenement` (`avant_sommeil_profond`, `reveil_sommeil_profond`), `dormi_s`
+(durée du sommeil profond), `rev_geste` et `gestes_ignores`. Dans `suite`, `lire=<s>` attend en écrivant le journal.
+
+Geste du poignet et heure :
+
+```sh
+sh tools/montre.sh "reveil poignet"           # ou tapoter, bouton
+sh tools/montre.sh geste                      # capteur, registres, interruptions, gestes acceptés et refusés, seuils, axes
+sh tools/montre.sh "geste lire 20"            # 20 mesures (repère du capteur et de l'écran, en mg)
+sh tools/montre.sh "geste simuler oui"        # écran éteint : geste accepté simulé (non : refusé ; deja : déjà en position)
+sh tools/montre.sh "geste seuils y=200 x=550 z=300 n=4 nmin=850 nmax=1150 fenetre=2500 wom=100"   # ou « geste seuils defaut »
+sh tools/montre.sh "geste axes y,x,-z"        # axes du capteur vers l'écran (ou « geste axes defaut »)
+sh tools/montre.sh "heure_decaler -30"        # essai : décale l'heure du processeur seule, remise sur la RTC au rallumage
+```
+
+`etat` donne aussi la version, le réglage Réveil, l'écart entre l'heure du processeur et celle de la RTC
+(`ecart_rtc`) et les remises à l'heure faites (`heure_recalee`). Les seuils du geste : `y` (haut de l'écran
+relevé, mg), `x` (penché sur le côté au plus), `z` (écran vers le haut), `nmin`/`nmax` (montre immobile),
+`n` (mesures bonnes de suite), `fenetre` (ms laissées au geste), `wom` (seuil du réveil par le mouvement du
+capteur, mg). Commandes d'essai du capteur : `geste registres` (lecture seule), `geste ecrire <reg> <val>`,
+`geste broche 1|2`, `geste hiberner 0|1`.
+
+Essais sans la montre : `sh tests/test_reveil_batterie.sh` (double appui, pourcentage selon la tension) et
+`sh tests/test_geste_trames.sh` (geste du poignet, trames manquées d'AtorSpeed, relecture du code).
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
 `atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
@@ -352,11 +400,8 @@ swiftc -O tools/faux_obd_ble.swift -o /tmp/faux_obd_ble
 # autres choix : --pointe 6200, --fixe 3000, --contact-coupe, --muet, --refus ATAT2,010C1, --duree 600
 ```
 
-Il ne donne que des valeurs inventées (voiture fictive, VIN de test « TESTATR… »). Le Mac doit avoir
+Il ne donne que des valeurs inventées (voiture fictive, numéro de série de test). Le Mac doit avoir
 le droit d'utiliser le Bluetooth (Réglages Système › Confidentialité › Bluetooth, pour le Terminal).
-
-`tools/essai_ble.swift` joue le rôle du téléphone pour le compagnon : il se connecte à la montre (écran
-Ator ouvert), envoie quelques mesures d'exemple, puis se déconnecte.
 
 ### Autres outils
 
@@ -365,17 +410,19 @@ Ator ouvert), envoie quelques mesures d'exemple, puis se déconnecte.
 
 ## Où est quoi
 
-- `main/main.cpp` : démarrage, installation des quatre applications, cadran, veille, outil USB.
+- `main/main.cpp` : démarrage, installation des trois applications, cadran, veille, outil USB.
 - `components/montre/` : cadrans (`montre_cadran.cpp`, `montre_faces.cpp`), heure (`montre_temps.cpp`),
-  veille (`montre_veille.cpp`), application Cadrans (`montre_applis.cpp`), compagnon d'Ator
-  (`montre_ator.cpp`, `montre_ble.cpp`), AtorSpeed (`montre_atorspeed.cpp`, `montre_obd.cpp`), outil USB
-  (`montre_debug.cpp`), polices (`fonts/`) et icônes (`images/`).
+  veille et réveil (`montre_veille.cpp`, `reveil_ecran.cpp`), geste du poignet (`montre_geste.cpp` pour le
+  capteur, `geste_poignet.cpp` pour la décision), application Cadrans (`montre_applis.cpp`), AtorSpeed
+  (`montre_atorspeed.cpp`, `montre_obd.cpp`, `suivi_trames.cpp`), outil USB (`montre_debug.cpp`), polices
+  (`fonts/`) et icônes (`images/`).
 - `components/system_status/` : batterie, tension, USB, recharge 200 / 400 mA.
 - `components/Settings/` : réglages (pages Display et Power).
 - `components/waveshare__esp32_s3_touch_amoled_2_06/` : composant de la carte, avec la veille de l'écran.
 - `components/brookesia_core/` : lanceur d'applications ESP-Brookesia d'Espressif.
 - `CMakeLists.txt` : nom du projet et composants laissés de côté.
 - `sdkconfig.defaults` : réglages d'ESP-IDF (console USB, économies d'énergie, Bluetooth NimBLE).
+- `tests/` : essais sur l'ordinateur, sans la montre.
 - `captures/` : captures de l'écran ; `photos/` : photos de la montre.
 
 **Ajouter un cadran** : une valeur dans `montre::Style` (`components/montre/include/montre.hpp`), une ligne
@@ -389,15 +436,19 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
   annoncés pour la 2.0 venaient très probablement de la baisse de tension qui suit une recharge (mesures
   faites juste après le débranchement : la tension baisse seule pendant plus d'une heure), pas d'un courant :
   le 03/12, aucun des états essayés écran éteint (écran réinitialisé, tactile en hibernation, redémarrage)
-  n'a changé la consommation. La consommation en sommeil profond n'est pas encore chiffrée (une nuit de
-  mesure avec la 2.1 la donnera : `batterie_hist`, lignes avant et après le sommeil profond).
-  La carte microSD est alimentée en permanence (pas d'interrupteur sur la carte) : la retirer si on ne s'en
-  sert pas. Le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
+  n'a changé la consommation. Le sommeil profond, mesuré sur une nuit, a consommé plus que la veille
+  légère : il n'est plus automatique depuis la 3.0 (cause non trouvée).
+  La carte microSD ne sert plus depuis la 3.0 ; son lecteur reste alimenté (pas d'interrupteur sur la carte) :
+  ne pas laisser de carte dedans. Le pourcentage selon la tension n'est qu'une estimation (à quelques points près).
 - **Écran** : couper son alimentation (DSI_PWR_EN) écran éteint obligerait à le réinitialiser au rallumage
   (0,37 s au lieu de 0,02 s) : elle reste allumée.
-- **Sommeil profond** : seuls PWR et BOOT réveillent la montre. La broche d'interruption du tactile (GPIO38)
-  n'est pas une broche RTC de l'ESP32-S3 : elle ne peut pas réveiller d'un sommeil profond. Pas de mise à
-  l'heure de la nuit pendant le sommeil profond (l'horloge RTC garde l'heure).
+- **Sommeil profond** (essais seulement) : seuls PWR et BOOT réveillent la montre. La broche d'interruption du
+  tactile (GPIO38) n'est pas une broche RTC de l'ESP32-S3 : elle ne peut pas réveiller d'un sommeil profond ;
+  le capteur de mouvement est arrêté avant.
+- **Geste du poignet** : un geste très lent ne réveille pas le capteur. Au volant, l'essai est en cours.
+  Le sens des axes du capteur a été réglé sur une seule montre (`geste axes` pour le changer).
+- **Heure** : en veille légère, l'horloge interne du processeur dérive ; elle est remise sur l'horloge RTC au
+  rallumage de l'écran, une fois par minute au plus. La RTC n'est jamais réécrite à partir du processeur.
 - **Réveil par double appui** : essayé au vrai doigt sur une montre. Juste après l'extinction de l'écran :
   10 réveils sur 10. Plus de 15 secondes après l'extinction (le contrôleur tactile est alors dans sa veille
   « monitor ») : 8 sur 10, un premier appui très bref pouvant ne pas être vu ; il suffit de recommencer.
@@ -405,11 +456,9 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 - **Démarrage** : après une remise à zéro par le câble USB, un démarrage sur quatre environ a planté une fois
   (erreur dans l'interruption de l'écran) ; la montre a redémarré seule et normalement. Pas vu aux réveils
   sur batterie. Non corrigé.
-- **AtorSpeed** a été essayé sur route : un trajet de 60 km dans un Renault Scénic de 2013, avec un module OBD
-  Bluetooth. Il ne marche qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un
-  téléphone connecté au même module.
-- **Compagnon d'Ator** : pas de code d'association. Pendant que l'écran Ator est ouvert, un autre téléphone à
-  portée pourrait se connecter avant le vôtre.
+- **AtorSpeed** a été essayé sur route : un trajet de 60 km avec un module OBD Bluetooth. Il ne marche
+  qu'avec un module en Bluetooth basse consommation, et pas en même temps qu'un téléphone connecté au même
+  module. Le maintien du dernier régime (3.0) a été essayé en simulation ; l'essai en voiture est à faire.
 - Le fuseau horaire est celui de Paris, écrit dans le programme (`montre_temps.cpp`).
 - Les réglages d'origine de Waveshare restent en anglais ; seuls les réglages ajoutés sont en français.
 - Le doigt virtuel de l'outil USB ne fait pas défiler les pages du menu (le lanceur lit ses gestes sur l'écran

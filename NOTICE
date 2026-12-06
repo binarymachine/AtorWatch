@@ -15,7 +15,7 @@ licence SIL Open Font License 1.1 (components/montre/fonts/DSEG-LICENSE.txt).
 Police Montserrat : licence SIL Open Font License 1.1 (components/montre/fonts/Montserrat-OFL.txt).
 
 Modifications de Steve Colinet (2026), sous licence Apache 2.0 : cadrans de la montre, heure Internet
-et horloge RTC, veille de l'écran et économies d'énergie, réglages en français, menu à quatre
-applications, application Cadrans, compagnon de l'application Ator, application AtorSpeed (compte-tours
-par un module OBD Bluetooth basse consommation), outils USB et faux module OBD du Mac.
+et horloge RTC, veille de l'écran et économies d'énergie, réveil par double appui ou par le geste du
+poignet, réglages en français, menu à trois applications, application Cadrans, application AtorSpeed
+(compte-tours par un module OBD Bluetooth basse consommation), outils USB et faux module OBD du Mac.
 Les applications de démonstration Waveshare et l'assistant vocal Xiaozhi sont retirés de ce dépôt.
