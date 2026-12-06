@@ -117,6 +117,18 @@ void obd_compacter(const char *src, char *dst, size_t taille); // sans espaces, 
 bool obd_sans_moteur(const char *compact);  // NO DATA, UNABLE TO CONNECT, ?, STOPPED…
 bool obd_actif();
 ObdInfo obd_info();
+// Trames manquées depuis l'ouverture d'AtorSpeed (écrites au journal à la fermeture).
+struct ObdCompteurs {
+    uint32_t regimes = 0;           // régimes lus
+    uint32_t pas_de_reponse = 0;    // pas d'invite « > » dans le délai
+    uint32_t no_data = 0;
+    uint32_t stopped = 0;
+    uint32_t erreur = 0;            // … ERROR
+    uint32_t autre = 0;             // « ? », vide, UNABLE TO CONNECT, BUS INIT, SEARCHING, illisible
+    uint32_t contact_coupe = 0;     // passages à « contact coupé »
+    uint32_t plus_long_trou_ms = 0; // plus long temps sans régime valide pendant la lecture
+};
+ObdCompteurs obd_compteurs();
 void obd_oublier_module();                  // oublie le module retenu (NVS)
 bool obd_module_retenu();
 void obd_filtre(const char *texte);         // essais : seulement les noms qui contiennent ce texte
@@ -126,6 +138,9 @@ bool atorspeed_ouvert();
 // Débogage (outil USB) : -1 = valeurs réelles
 void atorspeed_amplitude(int a);             // volume du bip (0 à 9000 sur 32767), non gardé
 void atorspeed_simuler(int regime, int etat); // etat : valeur d'ObdEtat, -1 = réel
+// Pendant une simulation (atorspeed_simuler avec un régime), trou de <ms> : réponses
+// NO DATA (ou aucune réponse si muet) toutes les 100 ms, mêmes règles que la vraie lecture.
+bool atorspeed_simuler_trou(uint32_t ms, bool muet);
 void atorspeed_toucher();                   // comme un toucher de l'écran (seuil +250)
 void atorspeed_regler(int seuil, int maximum); // -1 = inchangé ; gardé en NVS
 void atorspeed_etat(char *texte, size_t taille);

@@ -16,6 +16,9 @@
  *    affichés, pour que l'écran suive ce rythme) avec un bip court sur chaque éclat ;
  *  - écran toujours allumé tant qu'AtorSpeed est ouverte ; BOOT = cadran
  *    (le Bluetooth et le son sont alors coupés).
+ *  - une trame manquée ne fait plus retomber l'aiguille : la dernière valeur (chiffres,
+ *    aiguille, alerte et bip) est gardée 2 s au plus (FRAIS_US) tant que la lecture n'est pas
+ *    déclarée « contact coupé » (3 mauvaises réponses de suite ou 2 s sans régime : suivi_trames.hpp).
  * Tout est dessiné par LVGL (pas d'image de fond).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -35,6 +38,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "suivi_trames.hpp"
 
 LV_IMAGE_DECLARE(img_app_atorspeed);   // icône d'AtorSpeed
 LV_FONT_DECLARE(dseg7_64);
@@ -59,7 +63,8 @@ constexpr int MAX_PLAFOND = 9000;
 constexpr int PAS_GRADUATION = 250;
 constexpr int MAX_TRAITS = MAX_PLAFOND / PAS_GRADUATION + 1;   // 37
 
-constexpr int64_t FRAIS_US = 2000000;           // une lecture plus vieille ne compte plus
+constexpr int64_t FRAIS_US = 2000000;           // une lecture plus vieille ne compte plus (la dernière
+                                                // valeur est gardée jusque-là, chiffres et aiguille compris)
 constexpr int64_t PERIODE_ALERTE_US = 200000;   // 5 éclats par seconde
 constexpr int64_t ECLAT_US = 100000;            // 100 ms rouge, 100 ms normal
 
@@ -220,6 +225,12 @@ int seuil_valide(int s, int maximum)
 // Simulation (outil USB)
 std::atomic<int> s_sim_regime{-1};
 std::atomic<int> s_sim_etat{-1};
+// Trou simulé (pendant une simulation de régime) : fin du trou (esp_timer), sans réponse ou NO DATA.
+constexpr int64_t SIM_PERIODE_US = 100000;     // une lecture simulée toutes les 100 ms
+constexpr int64_t SIM_DELAI_US = 2500000;      // « pas de réponse » compté toutes les 2,5 s (délai de la vraie lecture)
+std::atomic<int64_t> s_sim_trou_debut_us{0};
+std::atomic<int64_t> s_sim_trou_fin_us{0};
+std::atomic<bool> s_sim_trou_muet{false};
 
 float angle_de(int regime, int maximum)
 {
@@ -280,6 +291,9 @@ public:
         lv_obj_remove_flag(_racine, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(_racine, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(_racine, sur_toucher, LV_EVENT_CLICKED, this);
+        _sim_suivi.remettre_a_zero();
+        _sim_prochaine_us = 0;
+        _sim_utilisee = false;
 
         _graduations = lv_obj_create(_racine);
         lv_obj_remove_style_all(_graduations);
@@ -366,6 +380,14 @@ public:
         obd_arreter();
         son_arreter();
         veille_suspendre(false);
+        if (_sim_utilisee) {   // Bilan des trames simulées
+            const trames::Compteurs &c = _sim_suivi.compteurs();
+            ESP_LOGI(TAG, "Trames simulées : %lu régimes, %lu manquées (pas de réponse %lu, NO DATA %lu), contact coupé "
+                     "%lu fois, plus long trou %lu ms", static_cast<unsigned long>(c.regimes),
+                     static_cast<unsigned long>(c.manquees()), static_cast<unsigned long>(c.pas_de_reponse),
+                     static_cast<unsigned long>(c.no_data), static_cast<unsigned long>(c.contact_coupe),
+                     static_cast<unsigned long>(c.plus_long_trou_ms));
+        }
         _racine = nullptr;    // l'écran par défaut est nettoyé par Brookesia
         _graduations = nullptr;
         _arc = nullptr;
@@ -420,7 +442,9 @@ public:
     void decrire(char *t, size_t n) const
     {
         const ObdInfo i = obd_info();
-        std::snprintf(t, n,
+        const ObdCompteurs k = obd_compteurs();
+        const trames::Compteurs &s = _sim_suivi.compteurs();
+        const int ecrit = std::snprintf(t, n,
                       "ATORSPEED ouvert=%d etat=%d regime=%u valide=%d lectures_s=%.1f duree_ms=%u numero=%lu "
                       "protocole=%s seuil=%d max=%d alerte=%d ble=%d module_retenu=%d filtre=%s sim_regime=%d sim_etat=%d "
                       "son=%d amplitude=%d bips=%lu bips_joues=%lu",
@@ -433,6 +457,22 @@ public:
                       obd_filtre_actuel()[0] ? obd_filtre_actuel() : "-", s_sim_regime.load(), s_sim_etat.load(),
                       ATORSPEED_SON, s_amplitude.load(), static_cast<unsigned long>(s_bips.load()),
                       static_cast<unsigned long>(s_bips_joues.load()));
+        // Trames manquées (vraie lecture) et trames simulées.
+        if (ecrit > 0 && static_cast<size_t>(ecrit) < n) {
+            std::snprintf(t + ecrit, n - ecrit,
+                          "\nTRAMES regimes=%lu manquees=%lu pas_de_reponse=%lu no_data=%lu stopped=%lu erreur=%lu autre=%lu "
+                          "contact_coupe=%lu plus_long_trou_ms=%lu\nTRAMES_SIMULEES regimes=%lu pas_de_reponse=%lu no_data=%lu "
+                          "contact_coupe=%lu plus_long_trou_ms=%lu trou_en_cours=%d",
+                          static_cast<unsigned long>(k.regimes),
+                          static_cast<unsigned long>(k.pas_de_reponse + k.no_data + k.stopped + k.erreur + k.autre),
+                          static_cast<unsigned long>(k.pas_de_reponse), static_cast<unsigned long>(k.no_data),
+                          static_cast<unsigned long>(k.stopped), static_cast<unsigned long>(k.erreur),
+                          static_cast<unsigned long>(k.autre), static_cast<unsigned long>(k.contact_coupe),
+                          static_cast<unsigned long>(k.plus_long_trou_ms), static_cast<unsigned long>(s.regimes),
+                          static_cast<unsigned long>(s.pas_de_reponse), static_cast<unsigned long>(s.no_data),
+                          static_cast<unsigned long>(s.contact_coupe), static_cast<unsigned long>(s.plus_long_trou_ms),
+                          esp_timer_get_time() < s_sim_trou_fin_us.load() ? 1 : 0);
+        }
     }
 
 private:
@@ -555,12 +595,17 @@ private:
             i.regime_ok = false;
         }
         if (sim_regime >= 0) {
-            i.regime_ok = true;
-            i.regime = static_cast<uint16_t>(sim_regime);
-            i.recu_us = maintenant;
+            // Lectures simulées toutes les 100 ms, avec les trous demandés (« atorspeed trou »),
+            // passées par les mêmes règles que la vraie lecture (suivi_trames).
+            simuler_lectures(maintenant, sim_regime);
+            i.regime_ok = !_sim_coupe && _sim_recu_us > 0;
+            i.regime = _sim_regime_lu;
+            i.recu_us = _sim_recu_us;
             if (sim_etat < 0) {
-                i.etat = ObdEtat::LECTURE;
+                i.etat = _sim_coupe ? ObdEtat::CONTACT_COUPE : ObdEtat::LECTURE;
             }
+        } else {
+            _sim_prochaine_us = 0;
         }
         const bool valide = i.regime_ok && i.etat == ObdEtat::LECTURE && maintenant - i.recu_us < FRAIS_US;
 
@@ -646,6 +691,48 @@ private:
         }
     }
 
+    // Lectures simulées (une toutes les 100 ms) ; pendant un trou, NO DATA (ou rien si muet).
+    void simuler_lectures(int64_t maintenant, int sim_regime)
+    {
+        if (_sim_prochaine_us == 0 || maintenant - _sim_prochaine_us > 1000000) {
+            _sim_prochaine_us = maintenant;       // départ (ou retard d'affichage) : pas de rattrapage
+            _sim_suivi.connexion();
+            _sim_utilisee = true;
+        }
+        while (maintenant >= _sim_prochaine_us) {
+            const int64_t t = _sim_prochaine_us;
+            _sim_prochaine_us += SIM_PERIODE_US;
+            if (t >= s_sim_trou_debut_us.load() && t < s_sim_trou_fin_us.load()) {
+                if (s_sim_trou_muet.load()) {
+                    if (t - _sim_dernier_delai_us >= SIM_DELAI_US) {
+                        _sim_dernier_delai_us = t;
+                        if (t > s_sim_trou_debut_us.load()) {
+                            _sim_suivi.pas_de_reponse();
+                        }
+                    }
+                } else if (_sim_suivi.mauvaise(trames::Trame::NO_DATA, true, t).contact_coupe) {
+                    _sim_coupe = true;
+                    ESP_LOGI(TAG, "Simulation : contact coupé (%lld ms après le dernier régime)",
+                             static_cast<long long>((t - _sim_recu_us) / 1000));
+                }
+            } else {
+                _sim_suivi.regime(t);
+                _sim_dernier_delai_us = t;
+                _sim_recu_us = t;
+                _sim_coupe = false;
+                _sim_regime_lu = static_cast<uint16_t>(sim_regime);
+            }
+        }
+    }
+
+    trames::Suivi _sim_suivi;
+    int64_t _sim_prochaine_us = 0;
+    int64_t _sim_recu_us = 0;
+    int64_t _sim_dernier_delai_us = 0;
+    bool _sim_coupe = false;
+    bool _sim_utilisee = false;
+    uint16_t _sim_regime_lu = 0;
+
     lv_obj_t *_racine = nullptr;
     lv_obj_t *_graduations = nullptr;
     lv_obj_t *_arc = nullptr;
@@ -707,6 +794,20 @@ void atorspeed_simuler(int regime, int etat)
 {
     s_sim_regime.store(regime);
     s_sim_etat.store(etat);
+}
+
+bool atorspeed_simuler_trou(uint32_t ms, bool muet)
+{
+    if (s_sim_regime.load() < 0 || ms == 0 || ms > 60000) {
+        return false;
+    }
+    const int64_t debut = esp_timer_get_time();
+    s_sim_trou_muet.store(muet);
+    s_sim_trou_fin_us.store(0);
+    s_sim_trou_debut_us.store(debut);
+    s_sim_trou_fin_us.store(debut + static_cast<int64_t>(ms) * 1000);
+    ESP_LOGI(TAG, "Simulation : trou de %lu ms (%s)", static_cast<unsigned long>(ms), muet ? "aucune réponse" : "NO DATA");
+    return true;
 }
 
 void atorspeed_amplitude(int a)

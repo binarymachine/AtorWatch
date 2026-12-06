@@ -12,7 +12,8 @@
  *   essai_ls <s>      essai : veille légère forcée pendant <s> secondes (coupe l'USB)
  *   pmu               registres de l'AXP2101 (lecture seule)
  *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
- *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
+ *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun,
+ *                     trou <ms> [muet] (trou simulé) ; « info » donne les trames manquées
  *   reveil [tapoter|poignet|bouton] Réglage « Réveil » (double|jamais acceptés aussi)
  *   geste …           Geste du poignet (capteur, mesures, simulation, seuils ; montre_geste.cpp)
  *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
@@ -439,7 +440,7 @@ void atorspeed_commande(const char *arg)
 {
     static const char *const ETATS[] = {"arret", "recherche", "connexion", "contact", "lecture", "perdu", "occupe"};
     const auto debut = [&](const char *c) { return std::strncmp(arg, c, std::strlen(c)) == 0; };
-    char t[448];
+    char t[768];
     if (std::strcmp(arg, "info") == 0) {
         atorspeed_etat(t, sizeof(t));
         printf("%s\n", t);
@@ -469,6 +470,15 @@ void atorspeed_commande(const char *arg)
         avec_lvgl([] { atorspeed_regler(-1, m); });
     } else if (std::strcmp(arg, "defaut") == 0) {
         avec_lvgl([] { atorspeed_regler(-1, 5000); atorspeed_regler(3500, -1); });
+    } else if (debut("trou ")) {
+        // Trou simulé pendant « atorspeed regime <n> » : « trou 100 » = une trame manquée (NO DATA),
+        // « trou 3000 » = 3 s ; « trou <ms> muet » : aucune réponse du module.
+        const int ms = std::atoi(arg + 5);
+        const bool muet = std::strstr(arg, "muet") != nullptr;
+        if (ms <= 0 || !atorspeed_simuler_trou(static_cast<uint32_t>(ms), muet)) {
+            printf("ERREUR atorspeed trou <ms> [muet] : 1 a 60000 ms, pendant « atorspeed regime <n> » (AtorSpeed ouverte)\n");
+            return;
+        }
     } else if (debut("amplitude ")) {
         atorspeed_amplitude(std::atoi(arg + 10));
     } else if (std::strcmp(arg, "oublier") == 0) {
@@ -476,7 +486,7 @@ void atorspeed_commande(const char *arg)
     } else if (debut("filtre ")) {
         obd_filtre(std::strcmp(arg + 7, "aucun") == 0 ? "" : arg + 7);
     } else {
-        printf("ERREUR atorspeed : info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun\n");
+        printf("ERREUR atorspeed : info|regime <n>|reel|etat <nom>|reel|trou <ms> [muet]|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun\n");
         return;
     }
     atorspeed_etat(t, sizeof(t));
@@ -507,7 +517,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [tapoter|poignet|bouton], geste [etat|lire [n]|simuler oui|non|deja|seuils ...|axes a,b,c|broche 1|2|hiberner 0|1], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|trou <ms> [muet]|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [tapoter|poignet|bouton], geste [etat|lire [n]|simuler oui|non|deja|seuils ...|axes a,b,c|broche 1|2|hiberner 0|1], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {

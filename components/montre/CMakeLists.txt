@@ -13,6 +13,7 @@ idf_component_register(
         "reveil_ecran.cpp"
         "geste_poignet.cpp"
         "montre_geste.cpp"
+        "suivi_trames.cpp"
         "images/img_app_atorspeed.c"   # icône d'AtorSpeed
         "images/img_app_cadrans.c"
         ${MONTRE_FONTS}

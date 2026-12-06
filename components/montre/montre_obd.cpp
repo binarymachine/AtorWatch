@@ -48,6 +48,7 @@
 #include "nvs.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "suivi_trames.hpp"
 
 namespace montre {
 
@@ -136,6 +137,24 @@ size_t s_rx_n = 0;
 
 // Ce que voit l'application
 ObdInfo s_info = {};
+// Trames manquées (tâche de lecture) ; copie lue par les autres tâches sous s_verrou.
+trames::Suivi s_suivi;
+ObdCompteurs s_compteurs = {};
+
+void publier_compteurs()
+{
+    const trames::Compteurs &c = s_suivi.compteurs();
+    portENTER_CRITICAL(&s_verrou);
+    s_compteurs.regimes = c.regimes;
+    s_compteurs.pas_de_reponse = c.pas_de_reponse;
+    s_compteurs.no_data = c.no_data;
+    s_compteurs.stopped = c.stopped;
+    s_compteurs.erreur = c.erreur;
+    s_compteurs.autre = c.autre;
+    s_compteurs.contact_coupe = c.contact_coupe;
+    s_compteurs.plus_long_trou_ms = c.plus_long_trou_ms;
+    portEXIT_CRITICAL(&s_verrou);
+}
 int64_t s_horodatages[24];
 int s_nb_horo = 0;
 int s_idx_horo = 0;
@@ -777,14 +796,16 @@ bool reponse_sans_moteur(const char *c)
 }
 
 // Boucle de lecture : rend la main à la coupure (vrai = module perdu).
+// Une mauvaise réponse ne fait plus passer à « contact coupé » tout de suite : voir
+// suivi_trames.hpp (3 mauvaises réponses de suite ou 2 s sans régime valide). Commandes inchangées.
 void lire_en_boucle(uint16_t conn)
 {
     char rep[160];
     char c[160];
     bool premier = true;
     int compte = -1;          // réponse unique « 010C1 » : -1 à essayer, 0 refusée, 1 acceptée
-    int echecs = 0;
     int delais = 0;
+    s_suivi.connexion();
     bool protocole_lu = false;
     int64_t dernier_journal = esp_timer_get_time();
     uint32_t lectures_journal = 0;
@@ -798,6 +819,8 @@ void lire_en_boucle(uint16_t conn)
         }
         if (r == Reponse::DELAI) {
             ESP_LOGW(TAG, "%s : pas de réponse", cmd);
+            s_suivi.pas_de_reponse();
+            publier_compteurs();
             // Laisser au module le temps de finir (sinon il répond « STOPPED »).
             attendre_invite(1500);
             if (++delais >= 3) {
@@ -825,7 +848,8 @@ void lire_en_boucle(uint16_t conn)
                 ESP_LOGI(TAG, "010C1 accepté (réponse unique)");
             }
             premier = false;
-            echecs = 0;
+            s_suivi.regime(esp_timer_get_time());
+            publier_compteurs();
             noter_lecture(regime, esp_timer_get_time() - debut);
             ++lectures_journal;
             if (!protocole_lu) {
@@ -841,11 +865,17 @@ void lire_en_boucle(uint16_t conn)
             }
         } else {
             ESP_LOGI(TAG, "%s -> %s", cmd, lisible(rep));
-            if (reponse_sans_moteur(c) && ++echecs >= 1) {
+            bool sans_moteur = false;
+            const trames::Trame type = trames::classer(c, sans_moteur);
+            const trames::Decision d = s_suivi.mauvaise(type, sans_moteur, esp_timer_get_time());
+            publier_compteurs();
+            if (d.contact_coupe) {
                 etat(ObdEtat::CONTACT_COUPE);
             }
-            premier = true;    // nouvelle recherche du protocole à la prochaine requête
-            if (echecs >= 2) {
+            if (d.relancer_protocole) {
+                premier = true;    // nouvelle recherche du protocole à la prochaine requête
+            }
+            if (d.pause) {
                 attendre(EV_DECONNECTE, 1000);   // sans marteler le module
                 if (!s_actif.load() || s_conn.load() == BLE_HS_CONN_HANDLE_NONE) {
                     return;
@@ -1041,6 +1071,8 @@ bool obd_demarrer(const ObdLecteur *lecteur)
     portENTER_CRITICAL(&s_verrou);
     s_info = {};
     std::snprintf(s_info.protocole, sizeof(s_info.protocole), "?");
+    s_suivi.remettre_a_zero();
+    s_compteurs = {};
     s_info.etat = ObdEtat::RECHERCHE;
     s_nb_horo = 0;
     s_idx_horo = 0;
@@ -1097,7 +1129,16 @@ void obd_arreter()
     portENTER_CRITICAL(&s_verrou);
     s_info.etat = ObdEtat::ARRET;
     s_info.regime_ok = false;
+    const ObdCompteurs t = s_compteurs;
     portEXIT_CRITICAL(&s_verrou);
+    // Bilan des trames de la séance.
+    ESP_LOGI(TAG, "Trames : %lu régimes lus, %lu manquées (pas de réponse %lu, NO DATA %lu, STOPPED %lu, erreur %lu, "
+             "autre %lu), contact coupé %lu fois, plus long trou %lu ms", static_cast<unsigned long>(t.regimes),
+             static_cast<unsigned long>(t.pas_de_reponse + t.no_data + t.stopped + t.erreur + t.autre),
+             static_cast<unsigned long>(t.pas_de_reponse), static_cast<unsigned long>(t.no_data),
+             static_cast<unsigned long>(t.stopped), static_cast<unsigned long>(t.erreur),
+             static_cast<unsigned long>(t.autre), static_cast<unsigned long>(t.contact_coupe),
+             static_cast<unsigned long>(t.plus_long_trou_ms));
     ESP_LOGI(TAG, "Bluetooth arrêté (mémoire interne libre : %u octets)",
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
 }
@@ -1166,6 +1207,14 @@ bool obd_sans_moteur(const char *compact)
 bool obd_actif()
 {
     return s_actif.load();
+}
+
+ObdCompteurs obd_compteurs()
+{
+    portENTER_CRITICAL(&s_verrou);
+    const ObdCompteurs c = s_compteurs;
+    portEXIT_CRITICAL(&s_verrou);
+    return c;
 }
 
 ObdInfo obd_info()
