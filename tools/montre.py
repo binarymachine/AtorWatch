@@ -10,6 +10,7 @@ Exemples (avec le Python d'ESP-IDF, qui a pyserial) :
   sh tools/montre.sh suite eteindre lire=3 veille     # lire=N : attendre N s en écrivant le journal
   sh tools/montre.sh journal 20        # lit le journal pendant 20 s
   sh tools/montre.sh demarrage 30      # redémarre la montre et lit le journal 30 s
+  sh tools/montre.sh "geste lire 30"   # 30 mesures du capteur de mouvement (attente allongée)
 
 Le port s'ouvre avec DTR actif et RTS inactif : la montre ne redémarre pas.
 L'image est écrite en PNG sans bibliothèque extérieure (zlib + struct).
@@ -146,7 +147,14 @@ def main():
                     sys.stdout.write(d.decode("utf-8", "replace"))
                     sys.stdout.flush()
         else:
-            print(commande(s, " ".join(sys.argv[1:])))
+            texte = " ".join(sys.argv[1:])
+            attente = 1.5
+            if texte.startswith("geste lire"):
+                # une mesure toutes les 100 ms
+                mots = texte.split()
+                n = int(mots[2]) if len(mots) > 2 and mots[2].isdigit() else 10
+                attente = 1.5 + 0.12 * n
+            print(commande(s, texte, attente))
     finally:
         s.close()
 

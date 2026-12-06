@@ -37,6 +37,11 @@ esp_lcd_touch_handle_t bsp_touch_get_handle(void);
  * que par sa broche RESET, ce que fait le démarrage suivant). */
 esp_err_t bsp_touch_hiberner(void);
 
+/* Sortie de l'hibernation (écran éteint, réglages « Geste du poignet » et « Bouton
+ * seulement ») : broche RESET du tactile à 0 pendant 10 ms, puis mêmes réglages que le pilote
+ * esp_lcd_touch_ft5x06 à son démarrage (seuils, délai avant « monitor », périodes). */
+esp_err_t bsp_touch_reveiller(void);
+
 #ifdef __cplusplus
 }
 #endif

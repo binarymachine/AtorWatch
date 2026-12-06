@@ -145,14 +145,23 @@ bool veille_poignet_actif();
 void veille_couper_aldo2(bool couper);      // essai : couper l'alimentation de l'écran en veille
 void veille_essai_legere(uint32_t secondes); // débogage : veille légère forcée même sur USB
 uint32_t veille_reveils();                  // nombre de rallumages depuis le démarrage
-// Réveil par l'écran, écran éteint (NVS « montre » / « reveil_mode »).
-// 0 = double appui (par défaut), 1 = simple appui (comme avant), 2 = jamais (boutons seuls).
-uint8_t reveil_mode();
+// Réglage « Réveil », écran éteint : trois choix exclusifs (NVS « montre » / « reveil »).
+// Il remplace « Réveil par l'écran » de la version 2 (NVS « reveil_mode » : 0 double appui, 1 simple
+// appui, 2 jamais), relu une fois : double et simple → TAPOTER, jamais → BOUTON.
+// Les boutons PWR et BOOT réveillent toujours.
+enum class Reveil : uint8_t {
+    TAPOTER = 0,    // tapoter deux fois sur l'écran (par défaut)
+    POIGNET = 1,    // geste du poignet (capteur de mouvement) ; le tactile ne réveille plus
+    BOUTON = 2,     // bouton seulement ; le tactile ne réveille plus
+};
+uint8_t reveil_mode();                      // valeur de Reveil
 void definir_reveil_mode(uint8_t mode);
 struct ReveilsJour {
     uint32_t bouton = 0;                    // rallumages par PWR ou BOOT aujourd'hui
     uint32_t ecran = 0;                     // rallumages par l'écran aujourd'hui
     uint32_t ignores = 0;                   // contacts ignorés écran éteint (pull, manche…)
+    uint32_t geste = 0;                     // Rallumages par le geste du poignet
+    uint32_t gestes_ignores = 0;            // Mouvements examinés sans rallumage
 };
 ReveilsJour veille_reveils_jour();
 // Débogage : doigt virtuel écran éteint ; durées en ms : contact, pause, contact… ; dx : glissement.

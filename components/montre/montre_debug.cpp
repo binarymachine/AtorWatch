@@ -13,7 +13,8 @@
  *   pmu               registres de l'AXP2101 (lecture seule)
  *   atorspeed …       info, regime <n>|reel, etat <nom>|reel, toucher,
  *                     seuil <n>, max <n>, defaut, oublier, filtre <texte>|aucun
- *   reveil [double|simple|jamais]   Réveil par l'écran, réveils du jour
+ *   reveil [tapoter|poignet|bouton] Réglage « Réveil » (double|jamais acceptés aussi)
+ *   geste …           Geste du poignet (capteur, mesures, simulation, seuils ; montre_geste.cpp)
  *   contact <ms> [<pause> <ms>…]    Doigt virtuel écran éteint (ex. « contact 150 150 150 »)
  *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
  *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
@@ -57,6 +58,8 @@
 #include "system_status.hpp"
 #include "esp_bt.h"
 #include "esp_wifi.h"
+#include "esp_app_desc.h"
+#include "montre_geste.hpp"
 
 namespace montre {
 
@@ -301,13 +304,14 @@ void etat()
            nom_style, static_cast<unsigned long>(extinction_s()),
            static_cast<unsigned long>(veille_reveils()));
     {
-        // Réveil par l'écran et réveils du jour.
-        static const char *const MODES[] = {"double", "simple", "jamais"};
+        // Réveils du jour, réglage « Réveil » et geste du poignet.
+        static const char *const MODES[] = {"tapoter", "poignet", "bouton"};
         const ReveilsJour r = veille_reveils_jour();
         const uint8_t m = reveil_mode();
-        printf("ETAT reveil=%s reveils_jour boutons=%lu ecran=%lu ignores=%lu\n", m < 3 ? MODES[m] : "?",
-               static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
-               static_cast<unsigned long>(r.ignores));
+        printf("ETAT reveil=%s reveils_jour boutons=%lu ecran=%lu ignores=%lu geste=%lu gestes_ignores=%lu\n",
+               m < 3 ? MODES[m] : "?", static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
+               static_cast<unsigned long>(r.ignores), static_cast<unsigned long>(r.geste),
+               static_cast<unsigned long>(r.gestes_ignores));
     }
     printf("ETAT heure=%s source=%d (0 aucune, 1 RTC, 2 Internet, 3 USB)\n", heure, temps_source());
     {
@@ -503,7 +507,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [tapoter|poignet|bouton], geste [etat|lire [n]|simuler oui|non|deja|seuils ...|axes a,b,c|broche 1|2|hiberner 0|1], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -530,20 +534,27 @@ void executer(char *ligne)
         avec_lvgl([] { cadran_afficher(); cadran_detail_batterie(); });
         printf("OK batterie\n");
     } else if (est("reveil")) {
-
-        if (arg_est("double")) {
-            definir_reveil_mode(0);
-        } else if (arg_est("simple")) {
-            definir_reveil_mode(1);
-        } else if (arg_est("jamais")) {
-            definir_reveil_mode(2);
+        // Trois choix exclusifs (« double » et « jamais » de la version 2 restent acceptés).
+        if (arg_est("tapoter") || arg_est("double")) {
+            definir_reveil_mode(static_cast<uint8_t>(Reveil::TAPOTER));
+        } else if (arg_est("poignet")) {
+            definir_reveil_mode(static_cast<uint8_t>(Reveil::POIGNET));
+        } else if (arg_est("bouton") || arg_est("jamais")) {
+            definir_reveil_mode(static_cast<uint8_t>(Reveil::BOUTON));
+        } else if (arg != nullptr) {
+            printf("ERREUR reveil tapoter|poignet|bouton\n");
         }
-        static const char *const MODES[] = {"double", "simple", "jamais"};
+        static const char *const MODES[] = {"tapoter", "poignet", "bouton"};
         const ReveilsJour r = veille_reveils_jour();
         const uint8_t m = reveil_mode();
-        printf("OK reveil %s ; reveils du jour : boutons %lu, ecran %lu, contacts ignores %lu ; ecran %s\n",
-               m < 3 ? MODES[m] : "?", static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
-               static_cast<unsigned long>(r.ignores), veille_ecran_allume() ? "allume" : "eteint");
+        printf("OK reveil %s ; reveils du jour : boutons %lu, ecran %lu, contacts ignores %lu, geste %lu, "
+               "gestes ignores %lu ; ecran %s\n", m < 3 ? MODES[m] : "?", static_cast<unsigned long>(r.bouton),
+               static_cast<unsigned long>(r.ecran), static_cast<unsigned long>(r.ignores),
+               static_cast<unsigned long>(r.geste), static_cast<unsigned long>(r.gestes_ignores),
+               veille_ecran_allume() ? "allume" : "eteint");
+    } else if (est("geste")) {
+        // Geste du poignet (montre_geste.cpp).
+        geste_commande(arg != nullptr ? arg : "");
     } else if ((est("contact") || est("contact_glisse")) && arg != nullptr) {
         // Doigt virtuel lu par la tâche de veille (écran éteint seulement).
         uint32_t d[7] = {};
@@ -603,9 +614,10 @@ void executer(char *ligne)
         // Verrous de gestion d'énergie (et temps par mode si CONFIG_PM_PROFILING).
         esp_pm_dump_locks(stdout);
     } else if (est("broches")) {
-        // Configuration des broches INT du tactile (38), BOOT (0) et PWR (10).
-        gpio_dump_io_configuration(stdout, (1ULL << 38) | (1ULL << 0) | (1ULL << 10));
-        for (int b : {38, 0, 10}) {
+        // Configuration des broches INT du tactile (38), BOOT (0), PWR (10) et INT du capteur de
+        // mouvement (21).
+        gpio_dump_io_configuration(stdout, (1ULL << 38) | (1ULL << 0) | (1ULL << 10) | (1ULL << 21));
+        for (int b : {38, 0, 10, 21}) {
             // type : 0 aucune, 1 front montant, 2 front descendant, 4 niveau bas, 5 niveau haut ;
             // active : bits des cœurs qui la reçoivent ; reveil : réveil de la veille légère.
             printf("BROCHE %d niveau=%d type=%u active=%u reveil=%u\n", b, gpio_get_level(static_cast<gpio_num_t>(b)),

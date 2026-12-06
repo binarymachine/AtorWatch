@@ -104,8 +104,8 @@ namespace esp_brookesia::apps
     {
         constexpr uint32_t DELAIS_S[] = {5, 10, 15, 30, 60, 300, 0};
         constexpr const char *DELAIS_TEXTE = "5 secondes\n10 secondes\n15 secondes\n30 secondes\n1 minute\n5 minutes\nJamais";
-        // Réveil par l'écran (même ordre que montre::reveil::Mode).
-        constexpr const char *REVEIL_TEXTE = "Double appui\nSimple appui\nJamais (boutons seuls)";
+        // Réglage « Réveil », trois choix exclusifs (même ordre que montre::Reveil).
+        constexpr const char *REVEIL_TEXTE = "Tapoter deux fois\nGeste du poignet\nBouton seulement";
         // Plus de sommeil profond automatique (version 3) : ni interrupteur ni délai dans les Réglages.
 
         lv_obj_t *watch_row(lv_obj_t *list, lv_style_t &row_style, const char *text)
@@ -161,8 +161,9 @@ namespace esp_brookesia::apps
             }
         }, LV_EVENT_VALUE_CHANGED, nullptr);
 
-        // Réveil par l'écran (double appui par défaut) et réveils du jour.
-        lv_obj_t *row3 = watch_row(list1, style_list_btn, "Réveil par l\u2019écran");
+        // Réveil (tapoter deux fois par défaut, geste du poignet ou bouton seulement ; PWR et BOOT
+        // réveillent toujours) et réveils du jour.
+        lv_obj_t *row3 = watch_row(list1, style_list_btn, "Réveil");
         lv_obj_set_height(row3, settings_ui::ROW_HEIGHT + 40);
         lv_obj_align(lv_obj_get_child(row3, 0), LV_ALIGN_TOP_LEFT, 0, 4);
         lv_obj_t *dd3 = lv_dropdown_create(row3);
@@ -196,14 +197,18 @@ namespace esp_brookesia::apps
         }, LV_EVENT_VALUE_CHANGED, nullptr);
 
         lv_obj_t *row4 = watch_row(list1, style_list_btn, "Réveils aujourd\u2019hui");
-        lv_obj_set_height(row4, settings_ui::ROW_HEIGHT + 30);
-        lv_obj_align(lv_obj_get_child(row4, 0), LV_ALIGN_TOP_LEFT, 0, 4);
+        // Hauteur selon le texte (titre puis compteurs en colonne). Avec une hauteur fixe, les
+        // compteurs (4 lignes une fois coupés à la largeur de l'écran) passaient sur le titre.
+        lv_obj_set_height(row4, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_ver(row4, 12, LV_PART_MAIN);
+        lv_obj_set_flex_flow(row4, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(row4, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);   // titre à gauche
+        lv_obj_set_style_pad_row(row4, 4, LV_PART_MAIN);
         reveils_label = lv_label_create(row4);
         lv_obj_set_width(reveils_label, lv_pct(100));
         lv_label_set_long_mode(reveils_label, LV_LABEL_LONG_MODE_WRAP);
         lv_obj_set_style_text_font(reveils_label, &montserrat_fr_22, LV_PART_MAIN);
         lv_obj_set_style_text_color(reveils_label, lv_color_hex(settings_ui::COLOR_SECONDARY_TEXT), LV_PART_MAIN);
-        lv_obj_align(reveils_label, LV_ALIGN_BOTTOM_LEFT, 0, -6);
         refresh_reveils();
         reveils_timer = lv_timer_create([](lv_timer_t *t) {
             auto *page = static_cast<DisplayPage *>(lv_timer_get_user_data(t));
@@ -219,10 +224,12 @@ namespace esp_brookesia::apps
             return;
         }
         const montre::ReveilsJour r = montre::veille_reveils_jour();
-        const unsigned long total = static_cast<unsigned long>(r.bouton + r.ecran);
-        lv_label_set_text_fmt(reveils_label, "%lu : boutons %lu, écran %lu (ignorés %lu)", total,
-                              static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
-                              static_cast<unsigned long>(r.ignores));
+        const unsigned long total = static_cast<unsigned long>(r.bouton + r.ecran + r.geste);
+        // Rallumages par le geste du poignet et gestes ignorés.
+        lv_label_set_text_fmt(reveils_label, "%lu : boutons %lu, écran %lu, poignet %lu\nignorés : contacts %lu, gestes %lu",
+                              total, static_cast<unsigned long>(r.bouton), static_cast<unsigned long>(r.ecran),
+                              static_cast<unsigned long>(r.geste), static_cast<unsigned long>(r.ignores),
+                              static_cast<unsigned long>(r.gestes_ignores));
     }
 
     void DisplayPage::event_handler_cb(lv_event_t *e)

@@ -11,6 +11,8 @@ idf_component_register(
         "montre_atorspeed.cpp"
         "montre_obd.cpp"
         "reveil_ecran.cpp"
+        "geste_poignet.cpp"
+        "montre_geste.cpp"
         "images/img_app_atorspeed.c"   # icône d'AtorSpeed
         "images/img_app_cadrans.c"
         ${MONTRE_FONTS}
@@ -32,5 +34,6 @@ idf_component_register(
         nvs_flash
         bt
         esp_hw_support
+        esp_app_format
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-missing-field-initializers)

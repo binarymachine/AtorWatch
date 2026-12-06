@@ -30,6 +30,17 @@
  *    l'AXP2101 sont coupées et le tactile passe tout de suite en veille « monitor » ; chaque économie
  *    se coupe par l'outil USB (« eco »). L'historique de la batterie survit au sommeil profond (écrit
  *    en NVS juste avant, relu au réveil), avec une ligne avant et une ligne au réveil.
+ *  - Version 3 : réglage « Réveil » à trois choix exclusifs : « Tapoter deux fois » (double appui de
+ *    la version 2), « Geste du poignet » (capteur de mouvement, montre_geste.cpp : il réveille le
+ *    processeur par GPIO21, la montre ne se rallume que tournée vers le visage) et « Bouton
+ *    seulement ». Hors « Tapoter », le tactile ne réveille plus rien écran éteint : son interruption
+ *    est désarmée et le contrôleur est mis en hibernation (réveillé par sa broche RESET au rallumage).
+ *  - Version 3 : la montre ne passe PLUS JAMAIS seule en sommeil profond (une nuit mesurée : 9 h 27 de
+ *    sommeil profond, jauge 89 → 71 %, plus que la veille légère). Veille légère seule, écran éteint.
+ *    Le code du sommeil profond reste pour les essais par l'outil USB (« essai_profond » et
+ *    « sommeil marche » : essai non gardé, perdu au prochain démarrage).
+ *    L'historique de la batterie n'est plus écrit en NVS qu'avant un sommeil profond d'essai : le reste
+ *    du temps il vit en mémoire (24 h).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -58,6 +69,7 @@
 #include "esp_wifi.h"
 #include "driver/rtc_io.h"
 #include "reveil_ecran.hpp"
+#include "montre_geste.hpp"
 #include "soc/gpio_struct.h"
 
 namespace montre {
@@ -109,14 +121,46 @@ bool s_veille_legere = false;
 uint32_t s_extinction_s = EXTINCTION_DEFAUT_S;
 bool s_extinction_lue = false;
 
-// Réveil par l'écran.
-enum class Cause : uint8_t { AUCUNE, BOUTON, ECRAN, AUTRE };
+// Réveil par l'écran. Version 3 : réglage « Réveil » (Reveil), défaut « Tapoter deux fois ».
+enum class Cause : uint8_t { AUCUNE, BOUTON, ECRAN, AUTRE, GESTE };
 reveil::Detecteur s_detecteur;
-std::atomic<uint8_t> s_mode_reveil{static_cast<uint8_t>(reveil::Mode::DOUBLE)};
+std::atomic<uint8_t> s_mode_reveil{static_cast<uint8_t>(Reveil::TAPOTER)};
 bool s_mode_lu = false;
 std::atomic<uint32_t> s_jour_bouton{0};
 std::atomic<uint32_t> s_jour_ecran{0};
 std::atomic<uint32_t> s_jour_ignores{0};
+std::atomic<uint32_t> s_jour_geste{0};
+std::atomic<uint32_t> s_jour_gestes_ignores{0};
+// Geste du poignet (écran éteint, réglage « Geste du poignet »).
+constexpr uint32_t PERIODE_POIGNET_MS = 50;        // mesures pendant le geste (capteur à 21 Hz)
+geste::Decision s_geste;
+std::atomic<uint32_t> s_fronts_geste{0};           // interruptions du capteur (GPIO21)
+uint32_t s_fronts_geste_vus = 0;
+bool s_geste_arme = false;                         // GPIO21 armée comme réveil
+bool s_geste_broche_prete = false;
+bool s_geste_isr = false;
+bool s_geste_echec = false;                        // capteur muet : pas de nouvel essai avant le rallumage
+std::atomic<int> s_geste_sim_demande{0};           // 1 accepté, 2 refusé, 3 déjà en position (outil USB)
+int s_geste_sim = 0;                               // simulation en cours
+uint32_t s_geste_fenetres = 0, s_geste_acceptes = 0, s_geste_refuses = 0, s_geste_echecs = 0;
+uint32_t s_geste_deja = 0;                         // Refusés, montre déjà en position au début
+std::atomic<int64_t> s_front_geste_us{0};          // Heure de la dernière interruption du capteur
+int64_t s_geste_fenetre_us = 0;                    // Interruption qui a ouvert la fenêtre en cours
+bool s_geste_premiere_vue = false;
+// Les 8 premières mesures (écran, mg) de chaque réveil, écrites dans le journal à la
+// fin de la fenêtre, pour comprendre les vrais gestes refusés et les manipulations acceptées.
+char s_geste_trace[200] = {0};
+size_t s_geste_trace_n = 0;
+uint32_t s_geste_trace_mesures = 0;
+uint32_t s_geste_delai_ms = 0, s_geste_delai_max_ms = 0;   // Interruption → 1re mesure
+int32_t s_geste_derniere[3] = {0, 0, 0};
+bool s_tactile_hiberne = false;                    // contrôleur tactile en hibernation (écran éteint)
+
+// Mode du détecteur de contacts : seul « Tapoter deux fois » lit le tactile écran éteint.
+reveil::Mode mode_detecteur(uint8_t mode)
+{
+    return mode == static_cast<uint8_t>(Reveil::TAPOTER) ? reveil::Mode::DOUBLE : reveil::Mode::JAMAIS;
+}
 int s_jour = -1;                         // jour (année * 1000 + jour de l'année) des compteurs
 bool s_extinction_courte = false;        // rallumé par l'écran : 3 s sans vrai appui
 int64_t s_allume_us = 0;
@@ -299,9 +343,11 @@ constexpr uint32_t MAGIQUE_SOMMEIL = 0x53503530;   // « SP50 »
 RTC_DATA_ATTR SommeilProfond s_rtc_sommeil = {};
 
 // Historique de la batterie (mémoire PSRAM, perdu au redémarrage).
+// 40 octets comme avant (depuis_s sur 32 bits) avec deux compteurs de plus : rallumages par
+// le geste du poignet et gestes ignorés.
 struct MesureBatterie {
     int64_t heure;          // time() (heure locale lisible si l'heure est connue)
-    int64_t depuis_s;       // secondes depuis le démarrage
+    int32_t depuis_s;       // secondes depuis le démarrage
     int16_t mv;
     int16_t mv_repos;
     int8_t jauge;
@@ -311,9 +357,11 @@ struct MesureBatterie {
     uint16_t reveils_bouton;
     uint16_t reveils_ecran;
     uint16_t ignores;
+    uint16_t reveils_geste;     // Rallumages par le geste du poignet (jour)
+    uint16_t gestes_ignores;    // Gestes ignorés (jour)
     int8_t veille_pourcent;     // Part du temps en veille légère (-1 inconnue)
-    uint16_t reveils_min;       // Sorties de veille légère par minute
     uint8_t evenement;          // 0 mesure, 1 avant le sommeil profond, 2 réveil du sommeil profond
+    uint16_t reveils_min;       // Sorties de veille légère par minute
     uint32_t dormi_s;           // Durée du sommeil profond (ligne « réveil »)
 };
 // L'historique survit au sommeil profond : écrit dans la NVS (une seule écriture, juste
@@ -322,7 +370,8 @@ struct MesureBatterie {
 // profond d'essai. Sinon il reste en mémoire (24 h
 // glissantes, sans trou la nuit) et il est perdu à une réinstallation, un plantage ou une batterie vide.
 constexpr char HIST_CLE[] = "hist_batt";
-constexpr uint32_t HIST_VERSION = 0x48353301;   // version du format
+constexpr uint32_t HIST_VERSION = 0x48353601;   // version du format (version 3 : compteurs du geste)
+static_assert(sizeof(MesureBatterie) == 40, "historique : 40 octets par mesure");
 bool s_hist_relu = false;
 bool s_reveil_a_noter = false;          // ligne « réveil du sommeil profond » à écrire dès que possible
 MesureBatterie *s_hist = nullptr;
@@ -331,6 +380,9 @@ int s_hist_nb = 0;
 portMUX_TYPE s_hist_verrou = portMUX_INITIALIZER_UNLOCKED;
 int64_t s_journal_prochain_us = 0;
 
+// Clé « reveil » (Reveil) ; sinon reprise de l'ancien « reveil_mode » de la version 2
+// (0 double appui, 1 simple appui → Tapoter deux fois ; 2 jamais → Bouton seulement). L'ancienne clé
+// n'est ni effacée ni réécrite.
 void lire_mode_reveil()
 {
     if (s_mode_lu) {
@@ -338,13 +390,19 @@ void lire_mode_reveil()
     }
     s_mode_lu = true;
     nvs_handle_t h = 0;
-    uint8_t v = static_cast<uint8_t>(reveil::Mode::DOUBLE);
+    uint8_t v = static_cast<uint8_t>(Reveil::TAPOTER);
     if (nvs_open("montre", NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, "reveil_mode", &v);
+        if (nvs_get_u8(h, "reveil", &v) != ESP_OK) {
+            uint8_t ancien = 0;
+            v = static_cast<uint8_t>(Reveil::TAPOTER);
+            if (nvs_get_u8(h, "reveil_mode", &ancien) == ESP_OK && ancien == 2) {
+                v = static_cast<uint8_t>(Reveil::BOUTON);
+            }
+        }
         nvs_close(h);
     }
-    if (v > static_cast<uint8_t>(reveil::Mode::JAMAIS)) {
-        v = static_cast<uint8_t>(reveil::Mode::DOUBLE);
+    if (v > static_cast<uint8_t>(Reveil::BOUTON)) {
+        v = static_cast<uint8_t>(Reveil::TAPOTER);
     }
     s_mode_reveil.store(v);
 }
@@ -366,6 +424,8 @@ void verifier_jour()
         s_jour_bouton.store(0);
         s_jour_ecran.store(0);
         s_jour_ignores.store(0);
+        s_jour_geste.store(0);
+        s_jour_gestes_ignores.store(0);
     }
 }
 
@@ -643,7 +703,7 @@ void journal_batterie(bool forcer, uint8_t evenement = 0)
     verifier_jour();
     MesureBatterie m = {};
     m.heure = static_cast<int64_t>(time(nullptr));
-    m.depuis_s = maintenant / 1000000;
+    m.depuis_s = static_cast<int32_t>(maintenant / 1000000);
     m.mv = static_cast<int16_t>(s.battery_voltage_mv);
     m.mv_repos = static_cast<int16_t>(s.battery_rest_mv);
     m.jauge = static_cast<int8_t>(s.battery_gauge_percent);
@@ -654,6 +714,8 @@ void journal_batterie(bool forcer, uint8_t evenement = 0)
     m.reveils_bouton = static_cast<uint16_t>(s_jour_bouton.load());
     m.reveils_ecran = static_cast<uint16_t>(s_jour_ecran.load());
     m.ignores = static_cast<uint16_t>(s_jour_ignores.load());
+    m.reveils_geste = static_cast<uint16_t>(s_jour_geste.load());
+    m.gestes_ignores = static_cast<uint16_t>(s_jour_gestes_ignores.load());
     mesurer_veille_legere();
     m.veille_pourcent = static_cast<int8_t>(s_ls_pourcent);
     m.reveils_min = s_ls_reveils_s < 0 ? 0xFFFF : static_cast<uint16_t>(s_ls_reveils_s * 60.0f + 0.5f);
@@ -680,14 +742,15 @@ void journal_batterie(bool forcer, uint8_t evenement = 0)
         portEXIT_CRITICAL(&s_hist_verrou);
     }
     ESP_LOGI(TAG, "Batterie%s : %d mV (repos %d mV), jauge %d %%, tension %d %%, affiché %d %% (%s), %s%s, "
-             "écran %s ; réveils du jour : boutons %u, écran %u, contacts ignorés %u ; veille légère %d %% "
-             "(%.2f sorties/s)",
+             "écran %s ; réveils du jour : boutons %u, écran %u, contacts ignorés %u, geste %u, gestes ignorés %u ; "
+             "veille légère %d %% (%.2f sorties/s)",
              evenement == 1 ? " (avant le sommeil profond)" : (evenement == 2 ? " (réveil du sommeil profond)" : ""),
              s.battery_voltage_mv, s.battery_rest_mv, s.battery_gauge_percent, s.battery_voltage_percent,
              s.battery_percent, s.battery_source == 1 ? "tension" : "jauge",
              s.vbus_present ? "USB" : "sur batterie", s.charging ? ", en charge" : "",
              s_allume.load() ? "allumé" : "éteint", static_cast<unsigned>(m.reveils_bouton),
-             static_cast<unsigned>(m.reveils_ecran), static_cast<unsigned>(m.ignores), s_ls_pourcent,
+             static_cast<unsigned>(m.reveils_ecran), static_cast<unsigned>(m.ignores),
+             static_cast<unsigned>(m.reveils_geste), static_cast<unsigned>(m.gestes_ignores), s_ls_pourcent,
              static_cast<double>(s_ls_reveils_s));
 }
 
@@ -882,11 +945,77 @@ void configurer_interruptions()
     esp_sleep_enable_gpio_wakeup();
 }
 
+// Interruption du capteur de mouvement (GPIO21), écran éteint, « Geste du poignet ».
+void isr_geste(void *arg)
+{
+    (void)arg;
+    gpio_intr_disable(GPIO_GESTE_INT);
+    s_front_geste_us.store(esp_timer_get_time());
+    s_fronts_geste.fetch_add(1);
+    BaseType_t reveiller = pdFALSE;
+    if (s_tache != nullptr) {
+        vTaskNotifyGiveFromISR(s_tache, &reveiller);
+    }
+    portYIELD_FROM_ISR(reveiller);
+}
+
+// La sortie INT du capteur change de niveau à chaque mouvement (ou envoie une impulsion, selon la
+// version) : la broche est armée sur le niveau opposé à celui lu maintenant, ce qui marche dans les
+// deux cas. Broche configurée (entrée sans tirage, le capteur la pilote) seulement au premier emploi.
+void armer_geste(bool oui)
+{
+    if (!oui) {
+        if (s_geste_arme) {
+            gpio_intr_disable(GPIO_GESTE_INT);
+            gpio_wakeup_disable(GPIO_GESTE_INT);
+            s_geste_arme = false;
+        }
+        return;
+    }
+    if (s_geste_arme) {
+        return;
+    }
+    if (!s_geste_broche_prete) {
+        gpio_config_t cfg = {};
+        cfg.pin_bit_mask = 1ULL << GPIO_GESTE_INT;
+        cfg.mode = GPIO_MODE_INPUT;
+        cfg.pull_up_en = GPIO_PULLUP_DISABLE;
+        cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        cfg.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&cfg);
+        if (!s_geste_isr) {
+            s_geste_isr = gpio_isr_handler_add(GPIO_GESTE_INT, isr_geste, nullptr) == ESP_OK;
+        }
+        s_geste_broche_prete = true;
+    }
+    const int niveau = gpio_get_level(GPIO_GESTE_INT);
+    gpio_wakeup_enable(GPIO_GESTE_INT, niveau ? GPIO_INTR_LOW_LEVEL : GPIO_INTR_HIGH_LEVEL);
+    gpio_intr_enable(GPIO_GESTE_INT);
+    s_geste_arme = true;
+}
+
+// Capteur arrêté et broche rendue (tirage vers le haut, entrée coupée : rien ne flotte ni ne consomme
+// quand le capteur ne pilote plus sa sortie INT).
+void arreter_geste()
+{
+    armer_geste(false);
+    s_geste.arreter();
+    s_geste_sim = 0;
+    if (geste_capteur_actif()) {
+        geste_capteur_couper();
+    }
+    if (s_geste_broche_prete) {
+        gpio_reset_pin(GPIO_GESTE_INT);
+        s_geste_broche_prete = false;
+    }
+}
+
 void desarmer_tout()
 {
     armer(GPIO_TACTILE_INT, s_tactile_arme, false);
     armer(GPIO_BOOT, s_boot_arme, false);
     armer(GPIO_PWR, s_pwr_arme, false);
+    armer_geste(false);
 }
 
 // Écran éteint, la tâche LVGL est suspendue. Avec ses minuteurs arrêtés
@@ -942,7 +1071,23 @@ void eteindre_maintenant()
     // d'erreur.
     esp_log_level_set("FT5x06", ESP_LOG_NONE);
     esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_NONE);
-    if (eco(ECO_TACTILE)) {
+    lire_mode_reveil();
+    const bool tapoter = s_mode_reveil.load() == static_cast<uint8_t>(Reveil::TAPOTER);
+    if (!tapoter) {
+        // Le tactile ne réveille plus rien : interruption de GPIO38 coupée (aussi comme
+        // réveil de la veille légère) et contrôleur en hibernation (10 µA d'après FocalTech, aucune
+        // réaction au contact d'une manche ; il n'en sort que par sa broche RESET, au rallumage).
+        gpio_intr_disable(GPIO_TACTILE_INT);
+        gpio_wakeup_disable(GPIO_TACTILE_INT);
+        s_tactile_arme = false;
+    }
+    if (!tapoter && geste_hiberner_tactile()) {
+        const esp_err_t err = bsp_touch_hiberner();
+        s_tactile_hiberne = err == ESP_OK;
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Tactile non mis en hibernation : %s", esp_err_to_name(err));
+        }
+    } else if (eco(ECO_TACTILE)) {
         const esp_err_t err = bsp_touch_ecrire_registre(0xA5, 0x01);   // veille « monitor »
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "Tactile non mis en veille monitor : %s", esp_err_to_name(err));
@@ -1013,6 +1158,16 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
         brookesia::system_status::set_unused_ldo_off(false);
         s_rails_coupes = false;
     }
+    // Tactile sorti de l'hibernation (broche RESET), capteur de mouvement arrêté.
+    if (s_tactile_hiberne) {
+        const esp_err_t err = bsp_touch_reveiller();
+        s_tactile_hiberne = false;
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Tactile : sortie d'hibernation incomplète : %s", esp_err_to_name(err));
+        }
+    }
+    arreter_geste();
+    s_geste_echec = false;
     // Heure du processeur remise sur la RTC si elle a dérivé (≈ 1 ms, une fois par minute au plus),
     // avant que le cadran ne soit redessiné.
     temps_recaler_rtc();
@@ -1041,10 +1196,12 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
         s_jour_bouton.fetch_add(1);
     } else if (cause == Cause::ECRAN) {
         s_jour_ecran.fetch_add(1);
+    } else if (cause == Cause::GESTE) {
+        s_jour_geste.fetch_add(1);
     }
     // Rallumé par l'écran : 3 s seulement si aucun vrai appui ne suit (pas « au poignet »,
-    // où l'écran garde le délai normal).
-    s_extinction_courte = cause == Cause::ECRAN && !s_poignet.load();
+    // où l'écran garde le délai normal). De même après un geste du poignet.
+    s_extinction_courte = (cause == Cause::ECRAN || cause == Cause::GESTE) && !s_poignet.load();
     s_allume_us = esp_timer_get_time();
     s_delai_allumage_ms = static_cast<uint32_t>((s_allume_us - t0) / 1000);
     std::snprintf(s_derniere_cause, sizeof(s_derniere_cause), "%s",
@@ -1097,10 +1254,16 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
     s_rtc_sommeil.nombre += 1;
     ESP_LOGI(TAG, "Sommeil profond (%s) : réveil par PWR ou BOOT%s", minuterie_s > 0 ? "essai" : "délai écoulé",
              minuterie_s > 0 ? " ou par la minuterie" : "");
+    // Capteur de mouvement arrêté (le geste du poignet ne réveille pas d'un sommeil profond).
+    arreter_geste();
     // Tactile en hibernation (il ne peut pas réveiller : sa broche INT n'est pas une broche RTC).
     // L'alimentation de l'écran (ALDO2) n'est plus coupée : coupée, avec les broches reliées à l'écran non
-    // alimenté, la montre consommait environ 10 mA de plus (mesuré le 03/12) ; l'écran reste en sommeil.
-    bsp_touch_hiberner();
+    // alimenté, la montre consommait environ 10 mA de plus ; l'écran reste en sommeil.
+    // Pas deux fois (déjà en hibernation hors « Tapoter » : il ne répond plus, et une nouvelle demande le
+    // remettrait à zéro pour rien, 140 ms).
+    if (!s_tactile_hiberne) {
+        bsp_touch_hiberner();
+    }
     // Sorties inutilisées de l'AXP2101 laissées coupées, comme écran éteint (bsp_alim_ecran_remettre les
     // rallume au démarrage).
     brookesia::system_status::set_unused_ldo_off(true);
@@ -1399,9 +1562,19 @@ void tache(void *arg)
             const int64_t maintenant_us = esp_timer_get_time();
             const uint32_t t_ms = static_cast<uint32_t>(maintenant_us / 1000);
             lire_mode_reveil();
-            const reveil::Mode mode = static_cast<reveil::Mode>(s_mode_reveil.load());
+            const uint8_t reglage = s_mode_reveil.load();
+            const bool poignet = reglage == static_cast<uint8_t>(Reveil::POIGNET);
+            const reveil::Mode mode = mode_detecteur(reglage);
             if (mode != s_detecteur.mode()) {
                 s_detecteur.configurer(mode);
+            }
+            if (mode != reveil::Mode::JAMAIS && s_tactile_hiberne) {
+                // Réglage passé à « Tapoter » écran éteint (outil USB) : tactile réveillé.
+                s_tactile_hiberne = false;
+                bsp_touch_reveiller();
+                if (eco(ECO_TACTILE)) {
+                    bsp_touch_ecrire_registre(0xA5, 0x01);   // veille « monitor »
+                }
             }
             const bool virtuel = s_virtuel_fin_us.load() > maintenant_us;
             if (s_demande_allumer.exchange(false)) {
@@ -1429,6 +1602,116 @@ void tache(void *arg)
                     }
                 }
             }
+            // Geste du poignet. Capteur en marche seulement dans ce réglage (écran éteint).
+            if (cause == Cause::AUCUNE) {
+                if (poignet && !geste_capteur_actif() && !s_geste_echec) {
+                    if (!geste_capteur_armer()) {
+                        s_geste_echec = true;    // pas de nouvel essai avant le prochain rallumage
+                        ++s_geste_echecs;
+                    }
+                } else if (!poignet && geste_capteur_actif()) {
+                    arreter_geste();
+                }
+                const uint32_t fronts = s_fronts_geste.load();
+                const bool front = fronts != s_fronts_geste_vus;
+                s_fronts_geste_vus = fronts;
+                const int sim = s_geste_sim_demande.exchange(0);
+                if (!s_geste.en_cours() && (sim != 0 || (front && poignet && geste_capteur_actif()))) {
+                    s_geste_sim = sim;
+                    ++s_geste_fenetres;
+                    s_geste_fenetre_us = sim == 0 ? s_front_geste_us.load() : esp_timer_get_time();
+                    s_geste_premiere_vue = false;
+                    s_geste_trace[0] = 0;
+                    s_geste_trace_n = 0;
+                    s_geste_trace_mesures = 0;
+                    if (sim == 0) {
+                        geste_capteur_statut();   // STATUS1 lu : indication du capteur effacée
+                        // Aucune mesure en « Wake on Motion » : mesures sorties le temps du geste.
+                        if (!geste_capteur_mode_mesure()) {
+                            ++s_geste_echecs;
+                        }
+                    }
+                    s_geste.commencer(t_ms, geste_seuils());
+                }
+                if (s_geste.en_cours()) {
+                    int32_t e[3] = {0, 0, 0};
+                    bool lu = true;
+                    if (s_geste_sim == 1) {
+                        // Le bras arrive d'abord (hors position), puis montre regardée.
+                        if (s_geste.mesures_vues() < geste::MESURES_DEBUT) {
+                            e[0] = 300; e[1] = -700; e[2] = 600;   // bras qui monte
+                        } else {
+                            e[0] = 50; e[1] = 500; e[2] = 850;     // montre regardée (haut de l'écran relevé de 30°)
+                        }
+                    } else if (s_geste_sim == 2) {
+                        e[0] = 0; e[1] = 0; e[2] = 1000;       // montre posée à plat
+                    } else if (s_geste_sim == 3) {
+                        e[0] = 158; e[1] = 325; e[2] = 946;    // Déjà en position (mains sur le volant)
+                    } else {
+                        int32_t c[3] = {0, 0, 0};
+                        lu = geste_capteur_lire(c);
+                        if (lu) {
+                            geste::vers_ecran(geste_axes(), c, e);
+                        } else {
+                            ++s_geste_echecs;
+                        }
+                    }
+                    if (lu) {
+                        std::memcpy(s_geste_derniere, e, sizeof(e));
+                        if (s_geste_trace_mesures < 8 && s_geste_trace_n < sizeof(s_geste_trace) - 24) {
+                            const int k = std::snprintf(s_geste_trace + s_geste_trace_n, sizeof(s_geste_trace) - s_geste_trace_n,
+                                                        "%s%ld,%ld,%ld", s_geste_trace_mesures ? " " : "",
+                                                        static_cast<long>(e[0]), static_cast<long>(e[1]), static_cast<long>(e[2]));
+                            if (k > 0) {
+                                s_geste_trace_n += static_cast<size_t>(k);
+                            }
+                            ++s_geste_trace_mesures;
+                        }
+                        if (!s_geste_premiere_vue) {   // Délai entre l'interruption et la 1re mesure
+                            s_geste_premiere_vue = true;
+                            const int64_t d = (esp_timer_get_time() - s_geste_fenetre_us) / 1000;
+                            s_geste_delai_ms = d < 0 ? 0 : static_cast<uint32_t>(d);
+                            if (s_geste_delai_ms > s_geste_delai_max_ms) {
+                                s_geste_delai_max_ms = s_geste_delai_ms;
+                            }
+                        }
+                    }
+                    const geste::Resultat r = lu ? s_geste.mesure(t_ms, e[0], e[1], e[2]) : s_geste.temps(t_ms);
+                    if (r != geste::Resultat::ATTENTE && s_geste_sim == 0) {
+                        ESP_LOGI(TAG, "Geste %s, premières mesures x,y,z (mg) : %s",
+                                 r == geste::Resultat::ACCEPTE ? "ACCEPTÉ" : (s_geste.deja_en_position() ? "REFUSÉ déjà là" : "REFUSÉ"),
+                                 s_geste_trace);
+                    }
+                    if (r == geste::Resultat::ACCEPTE) {
+                        ++s_geste_acceptes;
+                        cause = Cause::GESTE;
+                        detail = s_geste_sim != 0 ? "geste simulé" : "geste du poignet";
+                    } else if (r == geste::Resultat::REFUSE) {
+                        ++s_geste_refuses;
+                        if (s_geste.deja_en_position()) {
+                            ++s_geste_deja;
+                        }
+                        verifier_jour();
+                        s_jour_gestes_ignores.fetch_add(1);
+                        ESP_LOGI(TAG, "Geste ignoré%s%s (%lu mesures, dernière x=%ld y=%ld z=%ld mg)",
+                                 s_geste_sim != 0 ? " (simulé)" : "",
+                                 s_geste.deja_en_position() ? " : déjà en position au début" : "",
+                                 static_cast<unsigned long>(s_geste.mesures_vues()),
+                                 static_cast<long>(s_geste_derniere[0]), static_cast<long>(s_geste_derniere[1]),
+                                 static_cast<long>(s_geste_derniere[2]));
+                    }
+                    if (!s_geste.en_cours()) {
+                        s_geste_sim = 0;
+                    }
+                }
+                // Geste fini et écran toujours éteint : réveil par le mouvement remis.
+                if (cause == Cause::AUCUNE && !s_geste.en_cours() && poignet && geste_capteur_en_mesure()) {
+                    if (!geste_capteur_armer()) {
+                        s_geste_echec = true;
+                        ++s_geste_echecs;
+                    }
+                }
+            }
             s_demande_eteindre.store(false);
             if (cause != Cause::AUCUNE) {
                 s_detecteur.remettre_a_zero();
@@ -1449,9 +1732,13 @@ void tache(void *arg)
                       mode != reveil::Mode::JAMAIS && !geste && !s_detecteur.attend_lever() && !int_basse);
                 armer(GPIO_BOOT, s_boot_arme, !boot);
                 armer(GPIO_PWR, s_pwr_arme, !pwr);
+                // Capteur de mouvement (GPIO21), sauf pendant la mesure d'un geste.
+                armer_geste(poignet && geste_capteur_actif() && !s_geste.en_cours());
 
                 if (geste) {
                     attente_ms = PERIODE_GESTE_MS;
+                } else if (s_geste.en_cours()) {
+                    attente_ms = PERIODE_POIGNET_MS;
                 } else if (s_detecteur.attend_lever() || (int_basse && mode != reveil::Mode::JAMAIS)) {
                     attente_ms = PERIODE_CONTACT_LONG_MS;
                 } else if (boot || pwr) {
@@ -1474,7 +1761,7 @@ void tache(void *arg)
                 }
                 // s_sommeil_actif n'est vrai que pendant un essai « sommeil marche » (outil USB).
                 lire_reglages_veille();
-                if (s_sommeil_actif && s_sommeil_min > 0 && !geste &&
+                if (s_sommeil_actif && s_sommeil_min > 0 && !geste && !s_geste.en_cours() &&
                         maintenant_us - s_eteint_us >= static_cast<int64_t>(s_sommeil_min) * 60 * 1000000 &&
                         sommeil_profond_permis()) {
                     entrer_sommeil_profond(0);
@@ -1818,19 +2105,20 @@ uint8_t reveil_mode()
 
 void definir_reveil_mode(uint8_t mode)
 {
-    if (mode > static_cast<uint8_t>(reveil::Mode::JAMAIS)) {
+    if (mode > static_cast<uint8_t>(Reveil::BOUTON)) {
         return;
     }
     lire_mode_reveil();
     s_mode_reveil.store(mode);
     nvs_handle_t h = 0;
     if (nvs_open("montre", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "reveil_mode", mode);
+        nvs_set_u8(h, "reveil", mode);
         nvs_commit(h);
         nvs_close(h);
     }
-    static const char *const NOMS[] = {"double appui", "simple appui", "jamais (boutons seuls)"};
-    ESP_LOGI(TAG, "Réveil par l'écran : %s", NOMS[mode]);
+    static const char *const NOMS[] = {"tapoter deux fois", "geste du poignet", "bouton seulement"};
+    ESP_LOGI(TAG, "Réveil : %s", NOMS[mode]);
+    reveiller_tache();   // écran éteint : capteur mis en marche ou arrêté tout de suite
 }
 
 ReveilsJour veille_reveils_jour()
@@ -1840,7 +2128,48 @@ ReveilsJour veille_reveils_jour()
     r.bouton = s_jour_bouton.load();
     r.ecran = s_jour_ecran.load();
     r.ignores = s_jour_ignores.load();
+    r.geste = s_jour_geste.load();
+    r.gestes_ignores = s_jour_gestes_ignores.load();
     return r;
+}
+
+GesteInfos veille_geste_infos()
+{
+    GesteInfos g;
+    g.capteur_actif = geste_capteur_actif();
+    g.broche_armee = s_geste_arme;
+    g.fenetre = s_geste.en_cours();
+    g.niveau_broche = s_geste_broche_prete ? gpio_get_level(GPIO_GESTE_INT) : -1;
+    g.interruptions = s_fronts_geste.load();
+    g.fenetres = s_geste_fenetres;
+    g.acceptes = s_geste_acceptes;
+    g.refuses = s_geste_refuses;
+    g.echecs_capteur = s_geste_echecs;
+    g.deja = s_geste_deja;
+    g.delai_ms = s_geste_delai_ms;
+    g.delai_max_ms = s_geste_delai_max_ms;
+    std::memcpy(g.derniere, s_geste_derniere, sizeof(g.derniere));
+    return g;
+}
+
+bool veille_geste_simuler(bool accepte)
+{
+    if (s_allume.load()) {
+        return false;
+    }
+    s_geste_sim_demande.store(accepte ? 1 : 2);
+    reveiller_tache();
+    return true;
+}
+
+bool veille_geste_simuler_deja()
+{
+    if (s_allume.load()) {
+        return false;
+    }
+    s_geste_sim_demande.store(3);
+    reveiller_tache();
+    return true;
 }
 
 bool veille_contact_virtuel(const uint32_t *durees_ms, int nombre, int32_t dx)
@@ -1879,7 +2208,7 @@ void veille_historique_batterie()
 {
     // Une ligne par mesure (toutes les 5 min, 24 h au plus) ; écrit avec printf (outil USB).
     printf("HIST heure;depuis_s;mV;mV_repos;jauge;tension;affiche;source;usb;charge;ecran;rev_boutons;rev_ecran;ignores;"
-           "veille_pc;sorties_min;evenement;dormi_s\n");
+           "veille_pc;sorties_min;evenement;dormi_s;rev_geste;gestes_ignores\n");
     if (s_hist == nullptr) {
         printf("HIST (vide)\n");
         return;
@@ -1901,12 +2230,13 @@ void veille_historique_batterie()
         char heure[24];
         strftime(heure, sizeof(heure), "%d/%m %H:%M", &t);
         static const char *const EVENEMENTS[] = {"-", "avant_sommeil_profond", "reveil_sommeil_profond"};
-        printf("HIST %s;%lld;%d;%d;%d;%d;%d;%s;%d;%d;%d;%u;%u;%u;%d;%d;%s;%lu\n", heure, static_cast<long long>(m.depuis_s),
+        printf("HIST %s;%lld;%d;%d;%d;%d;%d;%s;%d;%d;%d;%u;%u;%u;%d;%d;%s;%lu;%u;%u\n", heure, static_cast<long long>(m.depuis_s),
                m.mv, m.mv_repos, m.jauge, m.tension, m.affiche, (m.drapeaux & 8) ? "tension" : "jauge",
                (m.drapeaux & 1) ? 1 : 0, (m.drapeaux & 2) ? 1 : 0, (m.drapeaux & 4) ? 1 : 0,
                m.reveils_bouton, m.reveils_ecran, m.ignores, m.veille_pourcent,
                m.reveils_min == 0xFFFF ? -1 : static_cast<int>(m.reveils_min),
-               m.evenement < 3 ? EVENEMENTS[m.evenement] : "?", static_cast<unsigned long>(m.dormi_s));
+               m.evenement < 3 ? EVENEMENTS[m.evenement] : "?", static_cast<unsigned long>(m.dormi_s),
+               static_cast<unsigned>(m.reveils_geste), static_cast<unsigned>(m.gestes_ignores));
     }
     printf("HIST fin (%d mesures)\n", nb);
 }

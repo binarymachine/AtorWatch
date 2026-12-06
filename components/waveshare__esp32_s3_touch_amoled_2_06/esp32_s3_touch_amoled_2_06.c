@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include "esp_timer.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_io_additions.h"
@@ -1004,8 +1005,63 @@ esp_err_t bsp_alim_ecran_remettre(void)
 esp_err_t bsp_touch_hiberner(void)
 {
     ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_STATE, TAG, "Touch not initialized");
-    /* FT3168 : registre ID_G_PMODE (0xA5) = 0x03, hibernation. */
-    return esp_lcd_panel_io_tx_param(tp->io, 0xA5, (uint8_t[]){0x03}, 1);
+    /* FT3168 : registre ID_G_PMODE (0xA5) = 0x03, hibernation. Une fois en hibernation, il ne répond plus
+     * sur l'I2C : la relecture de A5h doit échouer (sinon l'ordre n'a pas été pris). */
+    uint8_t v = 0;
+    if (esp_lcd_panel_io_tx_param(tp->io, 0xA5, (uint8_t[]){0x03}, 1) == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(50));   /* l'ordre n'est pris qu'après quelques dizaines de ms (essai sur la montre) */
+        if (esp_lcd_panel_io_rx_param(tp->io, 0xA5, &v, 1) != ESP_OK) {
+            return ESP_OK;
+        }
+    }
+    /* Sans contact depuis 10 s (registre 87h), le FT3168 passe seul en veille « monitor » et ne
+     * répond plus sur l'I2C (essai sur la montre : ESP_ERR_INVALID_STATE à chaque extinction normale). Remise à
+     * zéro par sa broche RESET puis hibernation. Essai sur la montre : écrit 10 ms après la remise à zéro, l'ordre
+     * est accepté sur l'I2C mais pas pris (A5h relu à 0 ensuite) : le contrôleur finit de démarrer ; et un
+     * ordre pris ne coupe l'I2C qu'après un moment (relu 5 ms après : encore répondu). On recommence donc
+     * toutes les 70 ms environ (relecture 50 ms après l'ordre) jusqu'à ce qu'il ne réponde plus (600 ms au plus). */
+    gpio_set_level(BSP_LCD_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(BSP_LCD_TOUCH_RST, 1);
+    const int64_t t0 = esp_timer_get_time();
+    esp_err_t ret = ESP_ERR_TIMEOUT;
+    int essais = 0;
+    while (esp_timer_get_time() - t0 < 600000) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+        ++essais;
+        if (esp_lcd_panel_io_tx_param(tp->io, 0xA5, (uint8_t[]){0x03}, 1) != ESP_OK) {
+            continue;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+        if (esp_lcd_panel_io_rx_param(tp->io, 0xA5, &v, 1) != ESP_OK) {
+            ret = ESP_OK;
+            break;
+        }
+    }
+    ESP_LOGI(TAG, "Tactile remis à zéro puis en hibernation : %s (%d essais, %lld ms)", esp_err_to_name(ret), essais,
+             (long long)((esp_timer_get_time() - t0) / 1000));
+    return ret;
+}
+
+esp_err_t bsp_touch_reveiller(void)
+{
+    ESP_RETURN_ON_FALSE(tp != NULL, ESP_ERR_INVALID_STATE, TAG, "Touch not initialized");
+    /* Comme touch_ft5x06_reset() puis touch_ft5x06_init() (esp_lcd_touch_ft5x06). */
+    gpio_set_level(BSP_LCD_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(BSP_LCD_TOUCH_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    static const uint8_t REGLAGES[][2] = {
+        {0x80, 70}, {0x81, 60}, {0x82, 16}, {0x83, 60}, {0x84, 10}, {0x85, 20}, {0x87, 2}, {0x88, 12}, {0x89, 40},
+    };
+    esp_err_t ret = ESP_OK;
+    for (size_t i = 0; i < sizeof(REGLAGES) / sizeof(REGLAGES[0]); ++i) {
+        const esp_err_t err = bsp_touch_ecrire_registre(REGLAGES[i][0], REGLAGES[i][1]);
+        if (err != ESP_OK) {
+            ret = err;
+        }
+    }
+    return ret;
 }
 
 /**************************************************************************************************
