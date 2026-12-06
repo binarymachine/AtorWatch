@@ -257,7 +257,7 @@ La première compilation télécharge les composants déclarés dans les fichier
 (registre d'Espressif, Internet nécessaire) dans `managed_components/` et écrit `dependencies.lock` ;
 ces fichiers, comme `build/` et `sdkconfig`, sont créés sur place et ne sont pas dans le dépôt. Compter quelques minutes.
 À la fin : `Project build complete`, et le programme
-`build/esp32-s3-touch-amoled-2-06-brookesia.bin` (environ 3,6 Mo, pour une partition de 8 Mo).
+`build/esp32-s3-touch-amoled-2-06-brookesia.bin` (environ 3,5 Mo, pour une partition de 8 Mo).
 
 Versions des composants avec lesquelles la compilation a été vérifiée : LVGL 9.5.0, esp_lvgl_port 2.9.2,
 esp_lcd_sh8601 2.0.0, esp_lcd_touch_ft5x06 1.1.1, pcf85063a 2.1.0, xpowerslib 0.3.3, esp_codec_dev 1.5.11,
