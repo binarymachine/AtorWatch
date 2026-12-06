@@ -18,7 +18,9 @@
  *   contact_glisse <ms> <dx>        Contact qui glisse de dx points, écran éteint
  *   batterie_journal | batterie_hist   Ligne « Batterie : … » maintenant, ou 24 h de mesures
  *   pm | veille       Verrous d'énergie ; part du temps en veille légère
- *   sommeil [<min>]   Sommeil profond après <min> écran éteint (0 = jamais)
+ *   sommeil [marche [<min>]|<min>|arret]  Sommeil profond après <min> écran éteint : ESSAI seulement
+ *                     (plus de sommeil profond automatique) : en mémoire, rien en NVS, arrêt au
+ *                     prochain démarrage ; <min> de 1 à 240 ; 0 ou « arret » : arrêt
  *   essai_profond <s> [ls] Sommeil profond tout de suite, réveil par la minuterie après <s> s (ls : avec la
  *                     veille légère active avant, comme sur batterie)
  *   wifi_jour [0|1|maintenant]  Heure par Internet chaque jour vers 4 h
@@ -324,8 +326,10 @@ void etat()
         printf("ETAT veille legere=%d%% sorties_s=%.2f (depuis la mesure precedente) ecran_eteint_depuis=%lds "
                "dernier_reveil=\"%s\" (%lu ms)\n", v.veille_pourcent, static_cast<double>(v.sorties_s),
                static_cast<long>(v.eteint_depuis_s), v.derniere_cause, static_cast<unsigned long>(v.delai_allumage_ms));
-        printf("ETAT sommeil_profond=%lumin heure_internet_jour=%d (en cours %d) sommeils_profonds=%lu demarrage=\"%s\"\n",
-               static_cast<unsigned long>(v.sommeil_min), v.wifi_jour, v.wifi_jour_en_cours,
+        // « marche » n'existe plus que pendant un essai « sommeil marche » (jamais tout seul).
+        printf("ETAT sommeil_profond=%s delai=%lumin heure_internet_jour=%d (en cours %d) sommeils_profonds=%lu demarrage=\"%s\"\n",
+               v.sommeil_actif ? "marche(essai)" : "arret", static_cast<unsigned long>(v.sommeil_delai_min), v.wifi_jour,
+               v.wifi_jour_en_cours,
                static_cast<unsigned long>(v.sommeils_profonds), v.demarrage);
     } else {
         printf("ETAT batterie indisponible\n");
@@ -483,7 +487,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [<min>], essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -660,11 +664,31 @@ void executer(char *ligne)
                static_cast<unsigned long>(v.veilles_refusees), static_cast<unsigned long>(v.veille_total_s),
                v.int_tactile, static_cast<unsigned long>(v.fronts_tactile));
     } else if (est("sommeil")) {
-        // Sommeil profond après <minutes> (0 = jamais).
-        if (arg != nullptr) {
-            definir_sommeil_profond_min(static_cast<uint32_t>(std::atoi(arg)));
+        // Sommeil profond après <minutes>. Plus de sommeil profond automatique depuis la version 3 :
+        // cette commande n'est plus qu'un ESSAI : « marche [<min>] » ou « <min> » (1 à 240) le met en marche
+        // en mémoire seulement (rien en NVS) jusqu'au prochain démarrage ; 0 ou « arret » : arrêt.
+        if (arg_est("arret") || arg_est("0")) {
+            definir_sommeil_profond_actif(false);
+        } else if (arg != nullptr) {
+            const bool marche = std::strncmp(arg, "marche", 6) == 0;
+            const char *nombre = marche ? arg + 6 : arg;
+            while (*nombre == ' ') {
+                ++nombre;
+            }
+            const int m = *nombre != '\0' ? std::atoi(nombre) : 0;
+            if ((marche && *nombre == '\0') || (m >= 1 && m <= 240)) {
+                if (m >= 1) {
+                    definir_sommeil_profond_min(static_cast<uint32_t>(m));
+                }
+                definir_sommeil_profond_actif(true);
+            } else {
+                printf("ERREUR sommeil : marche [<min>]|<min>|arret|0 (min de 1 a 240 ; essai seulement)\n");
+            }
         }
-        printf("OK sommeil profond apres %lu min (0 = jamais)\n", static_cast<unsigned long>(sommeil_profond_min()));
+        printf("OK sommeil profond automatique %s, apres %lu min%s\n",
+               sommeil_profond_actif() ? "marche (ESSAI, non garde : arret au prochain demarrage)" : "arret",
+               static_cast<unsigned long>(sommeil_profond_delai_min()),
+               sommeil_profond_actif() ? " ; ne part que sur batterie, ecran eteint" : "");
     } else if (est("essai_profond") && arg != nullptr) {
         const int s = std::atoi(arg);
         // « ls » : veille légère forcée puis sommeil profond 8 s après (conditions de la batterie).

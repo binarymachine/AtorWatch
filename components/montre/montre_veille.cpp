@@ -82,7 +82,14 @@ constexpr uint32_t PERIODE_CONTACT_LONG_MS = 250; // contact qui dure (pull) : r
 constexpr uint32_t PERIODE_BOUTON_TENU_MS = 100;  // bouton encore enfoncé
 constexpr uint32_t ATTENTE_MAX_MS = 5000;         // toutes les 5 s au plus : câble USB branché vu vite
                                                   // (veille légère interdite), sommeil profond, 4 h
-constexpr uint32_t SOMMEIL_DEFAUT_MIN = 120;      // sommeil profond après 2 h (0 = jamais)
+constexpr uint32_t SOMMEIL_DEFAUT_MIN = 120;      // délai du sommeil profond par défaut : 2 h
+// SOMMEIL PROFOND AUTOMATIQUE SUPPRIMÉ dans la version 3 (une nuit mesurée : 18 points de jauge en 9 h 27,
+// plus que la veille légère). Il est à l'arrêt à chaque démarrage,
+// quoi que dise la NVS : « sommeil_on » n'est plus lu (ni effacé), l'interrupteur des Réglages est retiré.
+// Seule la commande USB « sommeil marche » le remet, pour un essai, jusqu'au prochain démarrage (le réveil
+// d'un sommeil profond est un démarrage : un seul sommeil profond par essai). « sommeil_min » donne encore
+// le délai de départ de cet essai.
+constexpr bool SOMMEIL_PROFOND_DEFAUT = false;
 constexpr int HEURE_WIFI_JOUR = 4;                // mise à l'heure par Internet vers 4 h
 constexpr uint32_t WIFI_JOUR_MAX_MS = 30000;      // Wi-Fi allumé 30 s au plus
 
@@ -137,7 +144,8 @@ int64_t s_eteint_us = 0;                 // heure (esp_timer) de la dernière ex
 std::atomic<int64_t> s_virtuel_fin_us{0};
 
 // Réglages et état du sommeil profond et du Wi-Fi de la nuit.
-uint32_t s_sommeil_min = SOMMEIL_DEFAUT_MIN;
+uint32_t s_sommeil_min = SOMMEIL_DEFAUT_MIN;      // délai de l'essai « sommeil »
+bool s_sommeil_actif = SOMMEIL_PROFOND_DEFAUT;    // sommeil profond automatique (essai seulement, en mémoire)
 bool s_wifi_jour = false;
 bool s_reglages_lus = false;
 std::atomic<bool> s_wifi_jour_en_cours{false};
@@ -145,6 +153,22 @@ int s_wifi_jour_fait = -1;               // jour (année * 1000 + jour) de la de
 std::atomic<int64_t> s_essai_profond_s{0};
 // Essai du sommeil profond avec la veille légère automatique active (comme sur batterie) : départ différé.
 std::atomic<int64_t> s_essai_profond_quand_us{0};
+// Façon de dormir en sommeil profond (seulement par les essais de l'outil USB depuis la version 3) :
+// ALDO2 (écran) gardée, écran en sommeil (0x28, 0x10), broches tenues, et ce qui distingue encore le
+// sommeil profond de la veille légère :
+//  - sorties inutilisées de l'AXP2101 laissées COUPÉES (ALDO3 du vibreur, ALDO4, BLDO1-2, CPUSLDO,
+//    DLDO1-2), comme écran éteint ;
+//  - commande du moteur du vibreur (GPIO18, jamais configurée) tirée vers la masse par le tirage RTC ;
+//  - broches RTC sans usage isolées (rtc_gpio_isolate : ni entrée, ni sortie, ni tirage) : celles de la
+//    carte microSD, qui ne sert plus (GPIO1 CMD, GPIO2 CLK, GPIO3 D0, résistances de 10 kΩ vers VCC3V3 sur
+//    la carte), TE de l'écran (GPIO13), GPIO17 et GPIO21.
+// Rendues au démarrage suivant (veille_demarrage), avant l'écran.
+// Mesure (2 h de sommeil profond chacune, montre posée) : sorties inutilisées rallumées, 20 mV perdus ;
+// laissées coupées avec les broches isolées, 3 mV.
+constexpr gpio_num_t BROCHES_ISOLEES_VARIANTE[] = {GPIO_NUM_1, GPIO_NUM_2, GPIO_NUM_3, GPIO_NUM_13, GPIO_NUM_17,
+                                                   GPIO_NUM_21};
+constexpr gpio_num_t GPIO_VIBREUR = GPIO_NUM_18;
+RTC_DATA_ATTR uint32_t s_rtc_broches_rtc = 0;   // broches passées aux fonctions RTC avant le sommeil profond
 char s_derniere_cause[48] = "démarrage";
 char s_demarrage[96] = "";
 uint32_t s_delai_allumage_ms = 0;
@@ -294,6 +318,9 @@ struct MesureBatterie {
 };
 // L'historique survit au sommeil profond : écrit dans la NVS (une seule écriture, juste
 // avant l'endormissement), relu au réveil. Ainsi « batterie_hist » donne la nuit entière.
+// Plus de sommeil profond automatique : l'historique n'est écrit en NVS qu'avant un sommeil
+// profond d'essai. Sinon il reste en mémoire (24 h
+// glissantes, sans trou la nuit) et il est perdu à une réinstallation, un plantage ou une batterie vide.
 constexpr char HIST_CLE[] = "hist_batt";
 constexpr uint32_t HIST_VERSION = 0x48353301;   // version du format
 bool s_hist_relu = false;
@@ -371,7 +398,12 @@ void lire_reglages_veille()
         nvs_get_u8(h, "wifi_jour", &wifi);
         nvs_close(h);
     }
+    if (minutes != 30 && minutes != 60 && minutes != 120 && minutes != 240) {
+        minutes = SOMMEIL_DEFAUT_MIN;
+    }
     s_sommeil_min = minutes;
+    // « sommeil_on » (ou un ancien délai) ne remet plus le sommeil profond automatique.
+    s_sommeil_actif = SOMMEIL_PROFOND_DEFAUT;
     s_wifi_jour = wifi != 0;
 }
 
@@ -1066,7 +1098,9 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
     // L'alimentation de l'écran (ALDO2) n'est plus coupée : coupée, avec les broches reliées à l'écran non
     // alimenté, la montre consommait environ 10 mA de plus (mesuré le 03/12) ; l'écran reste en sommeil.
     bsp_touch_hiberner();
-    brookesia::system_status::set_unused_ldo_off(false);   // Rien ne les remet au démarrage
+    // Sorties inutilisées de l'AXP2101 laissées coupées, comme écran éteint (bsp_alim_ecran_remettre les
+    // rallume au démarrage).
+    brookesia::system_status::set_unused_ldo_off(true);
     vTaskDelay(pdMS_TO_TICKS(50));
     // Broches gardées pendant le sommeil : remises à zéro de l'écran et du tactile hautes,
     // sélection de l'écran haute, amplificateur coupé.
@@ -1079,6 +1113,21 @@ void entrer_sommeil_profond(uint32_t minuterie_s)
         for (gpio_num_t b : BROCHES_TENUES) {
             gpio_hold_en(b);
         }
+    }
+    {
+        uint32_t masque = 0;
+        rtc_gpio_init(GPIO_VIBREUR);
+        rtc_gpio_set_direction(GPIO_VIBREUR, RTC_GPIO_MODE_DISABLED);
+        rtc_gpio_pullup_dis(GPIO_VIBREUR);
+        rtc_gpio_pulldown_en(GPIO_VIBREUR);
+        rtc_gpio_hold_en(GPIO_VIBREUR);
+        masque |= 1U << GPIO_VIBREUR;
+        for (gpio_num_t b : BROCHES_ISOLEES_VARIANTE) {
+            rtc_gpio_init(b);
+            rtc_gpio_isolate(b);   // ni entrée, ni sortie, ni tirage ; tenue
+            masque |= 1U << b;
+        }
+        s_rtc_broches_rtc = masque;
     }
     gpio_deep_sleep_hold_en();
     fflush(stdout);
@@ -1420,8 +1469,9 @@ void tache(void *arg)
                         attente_ms = static_cast<uint32_t>(reste_ms);
                     }
                 }
+                // s_sommeil_actif n'est vrai que pendant un essai « sommeil marche » (outil USB).
                 lire_reglages_veille();
-                if (s_sommeil_min > 0 && !geste &&
+                if (s_sommeil_actif && s_sommeil_min > 0 && !geste &&
                         maintenant_us - s_eteint_us >= static_cast<int64_t>(s_sommeil_min) * 60 * 1000000 &&
                         sommeil_profond_permis()) {
                     entrer_sommeil_profond(0);
@@ -1548,6 +1598,16 @@ void veille_demarrage()
     for (gpio_num_t b : BROCHES_TENUES) {
         gpio_hold_dis(b);
     }
+    // Broches passées aux fonctions RTC avant le sommeil profond : rendues au numérique.
+    if (s_rtc_broches_rtc != 0) {
+        for (int b = 0; b < 22; ++b) {
+            if (s_rtc_broches_rtc & (1U << b)) {
+                rtc_gpio_hold_dis(static_cast<gpio_num_t>(b));
+                rtc_gpio_deinit(static_cast<gpio_num_t>(b));
+            }
+        }
+        s_rtc_broches_rtc = 0;
+    }
     // ALDO2 coupée pendant un sommeil profond (ou écran éteint, essai « aldo2 1 », avant un
     // redémarrage) : remise avant l'initialisation de l'écran.
     bsp_alim_ecran_remettre();
@@ -1568,20 +1628,42 @@ void veille_demarrage()
 uint32_t sommeil_profond_min()
 {
     lire_reglages_veille();
+    return s_sommeil_actif ? s_sommeil_min : 0;
+}
+
+bool sommeil_profond_actif()
+{
+    lire_reglages_veille();
+    return s_sommeil_actif;
+}
+
+uint32_t sommeil_profond_delai_min()
+{
+    lire_reglages_veille();
     return s_sommeil_min;
 }
 
+// ESSAI seulement (outil USB) : rien n'est écrit en NVS, tout est perdu au prochain démarrage.
+void definir_sommeil_profond_actif(bool actif)
+{
+    lire_reglages_veille();
+    s_sommeil_actif = actif;
+    ESP_LOGI(TAG, "Sommeil profond automatique : %s (après %lu min)%s", actif ? "marche" : "arrêt",
+             static_cast<unsigned long>(s_sommeil_min),
+             actif ? " : ESSAI, non gardé, arrêt au prochain démarrage" : "");
+}
+
+// Délai de l'essai, 1 à 240 min, gardé en mémoire seulement (« sommeil_min » en NVS inchangé).
 void definir_sommeil_profond_min(uint32_t minutes)
 {
     lire_reglages_veille();
-    s_sommeil_min = minutes;
-    nvs_handle_t h = 0;
-    if (nvs_open("montre", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u16(h, "sommeil_min", static_cast<uint16_t>(minutes));
-        nvs_commit(h);
-        nvs_close(h);
+    if (minutes < 1 || minutes > 240) {
+        ESP_LOGW(TAG, "Délai du sommeil profond refusé : %lu min (1 à 240)", static_cast<unsigned long>(minutes));
+        return;
     }
-    ESP_LOGI(TAG, "Sommeil profond après %lu min (0 = jamais)", static_cast<unsigned long>(minutes));
+    s_sommeil_min = minutes;
+    ESP_LOGI(TAG, "Sommeil profond (essai) après %lu min (%s)", static_cast<unsigned long>(minutes),
+             s_sommeil_actif ? "marche" : "arrêt");
 }
 
 bool heure_internet_jour()
@@ -1630,7 +1712,9 @@ VeilleInfos veille_infos()
     lire_reglages_veille();
     v.veille_pourcent = s_ls_pourcent;
     v.sorties_s = s_ls_reveils_s;
-    v.sommeil_min = s_sommeil_min;
+    v.sommeil_min = s_sommeil_actif ? s_sommeil_min : 0;
+    v.sommeil_actif = s_sommeil_actif;
+    v.sommeil_delai_min = s_sommeil_min;
     v.wifi_jour = s_wifi_jour;
     v.wifi_jour_en_cours = s_wifi_jour_en_cours.load();
     v.eteint_depuis_s = s_allume.load() ? -1 : static_cast<int32_t>((esp_timer_get_time() - s_eteint_us) / 1000000);

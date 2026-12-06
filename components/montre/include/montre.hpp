@@ -158,8 +158,14 @@ void veille_garder_historique();            // Historique de la batterie écrit 
 void veille_historique_batterie();          // mesures des dernières 24 h (une toutes les 5 min)
 // Sommeil profond, mise à l'heure de la nuit, état de la veille.
 void veille_demarrage();                    // tout au début d'app_main (broches gardées, cause du réveil)
-uint32_t sommeil_profond_min();             // NVS « montre » / « sommeil_min » : 30, 60, 120 (défaut), 240, 0 = jamais
-void definir_sommeil_profond_min(uint32_t minutes);
+// Plus de sommeil profond automatique (SOMMEIL_PROFOND_DEFAUT = false, montre_veille.cpp) :
+// à l'arrêt à chaque démarrage, « sommeil_on » n'est plus lu, plus d'interrupteur dans les Réglages. Les deux
+// « definir_… » ne servent qu'aux essais de l'outil USB (« sommeil marche ») : rien n'est écrit en NVS.
+uint32_t sommeil_profond_min();             // délai en vigueur, 0 si arrêté (toujours, hors essai)
+bool sommeil_profond_actif();               // faux, sauf essai « sommeil marche » depuis le démarrage
+void definir_sommeil_profond_actif(bool actif);       // essai seulement, perdu au prochain démarrage
+uint32_t sommeil_profond_delai_min();       // délai de l'essai (NVS « sommeil_min » au démarrage, 2 h sinon)
+void definir_sommeil_profond_min(uint32_t minutes);   // essai seulement : 1 à 240 min, en mémoire
 bool heure_internet_jour();                 // NVS « montre » / « wifi_jour » : arrêt par défaut
 void definir_heure_internet_jour(bool actif);
 void veille_essai_profond(uint32_t secondes, bool veille_legere = false);   // débogage : sommeil profond tout de suite, minuterie
@@ -168,7 +174,9 @@ void veille_mesurer_maintenant();           // débogage : nouvelle période de 
 struct VeilleInfos {
     int veille_pourcent = -1;               // part du temps en veille légère (depuis la mesure précédente)
     float sorties_s = -1.0f;                // sorties de veille légère par seconde
-    uint32_t sommeil_min = 0;
+    uint32_t sommeil_min = 0;               // 0 : arrêté (toujours, hors essai)
+    bool sommeil_actif = false;             // Vrai seulement pendant un essai « sommeil marche »
+    uint32_t sommeil_delai_min = 0;         // Délai réglé
     bool wifi_jour = false;
     bool wifi_jour_en_cours = false;
     int32_t eteint_depuis_s = -1;           // -1 : écran allumé
