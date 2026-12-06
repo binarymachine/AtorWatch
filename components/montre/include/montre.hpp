@@ -59,6 +59,10 @@ bool temps_valide();                        // vrai si l'heure est connue (RTC o
 int temps_source();                         // 0 = aucune, 1 = RTC, 2 = Internet, 3 = câble USB
 int temps_nb_synchro();                     // Nombre d'heures reçues d'Internet depuis le démarrage
 void temps_definir(time_t secondes);        // débogage : heure donnée par le Mac (écrite dans la RTC)
+bool temps_ecart_rtc_s(int64_t &ecart_s);   // Heure du processeur moins celle de la RTC (lecture seule)
+void temps_recaler_rtc();                   // Au rallumage, heure du processeur remise sur la RTC si écart > 1 s
+void temps_recalage_infos(uint32_t &verifs, uint32_t &corrections, int64_t &dernier_ecart_s);
+void temps_decaler_processeur(int secondes);   // essai USB : heure du processeur seule décalée
 
 /* --- Cadran (montre_cadran.cpp) --- */
 bool cadran_creer(esp_brookesia::systems::phone::Phone *phone, lv_display_t *display);

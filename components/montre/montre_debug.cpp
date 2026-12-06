@@ -310,6 +310,22 @@ void etat()
                static_cast<unsigned long>(r.ignores));
     }
     printf("ETAT heure=%s source=%d (0 aucune, 1 RTC, 2 Internet, 3 USB)\n", heure, temps_source());
+    {
+        // Plus de redémarrage chaque nuit, donc plus de relecture de la RTC : écart mesuré ici.
+        int64_t ecart = 0;
+        if (temps_ecart_rtc_s(ecart)) {
+            printf("ETAT ecart_rtc=%llds (heure du processeur moins celle de la RTC, a la seconde pres)\n",
+                   static_cast<long long>(ecart));
+        } else {
+            printf("ETAT ecart_rtc=illisible\n");
+        }
+        // Remises à l'heure sur la RTC faites aux rallumages de l'écran.
+        uint32_t verifs = 0, corrections = 0;
+        int64_t dernier = 0;
+        temps_recalage_infos(verifs, corrections, dernier);
+        printf("ETAT heure_recalee verifications=%lu corrections=%lu dernier_ecart=%llds (au rallumage, 1 fois/min au plus)\n",
+               static_cast<unsigned long>(verifs), static_cast<unsigned long>(corrections), static_cast<long long>(dernier));
+    }
     if (ok) {
         printf("ETAT batterie valide=%d presente=%d pourcent=%d tension=%dmV usb=%d etat_charge=%u etat_alim=%u recharge_rapide=%d\n",
                s.battery_valid, s.battery_present, s.battery_percent, s.battery_voltage_mv, s.vbus_present,
@@ -487,7 +503,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [double|simple|jamais], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -753,6 +769,15 @@ void executer(char *ligne)
             printf("OK heure\n");
         } else {
             printf("ERREUR heure : secondes depuis 1970 attendues\n");
+        }
+    } else if (est("heure_decaler") && arg != nullptr) {
+        // Heure du processeur seule décalée (RTC inchangée), remise sur la RTC au rallumage.
+        const int d = std::atoi(arg);
+        if (d >= -3600 && d <= 3600 && d != 0) {
+            temps_decaler_processeur(d);
+            printf("OK heure_decaler %d (RTC inchangee ; corrigee au prochain rallumage de l'ecran)\n", d);
+        } else {
+            printf("ERREUR heure_decaler <secondes> (-3600 a 3600)\n");
         }
     } else if (est("redemarrer")) {
         printf("OK redemarrer\n");

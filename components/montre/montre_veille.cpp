@@ -1013,6 +1013,9 @@ void allumer_maintenant(Cause cause, const char *detail = nullptr)
         brookesia::system_status::set_unused_ldo_off(false);
         s_rails_coupes = false;
     }
+    // Heure du processeur remise sur la RTC si elle a dérivé (≈ 1 ms, une fois par minute au plus),
+    // avant que le cadran ne soit redessiné.
+    temps_recaler_rtc();
     // Le doigt qui a rallumé l'écran ne doit rien toucher : on attend qu'il se lève.
     for (int i = 0; i < 20 && touches() > 0; ++i) {
         vTaskDelay(pdMS_TO_TICKS(50));
