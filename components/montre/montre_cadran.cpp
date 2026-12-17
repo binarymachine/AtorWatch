@@ -538,7 +538,7 @@ void cadran_afficher()
     if (s_racine == nullptr) {
         return;
     }
-    // Revenir au cadran ferme Cadrans ou AtorSpeed (le Bluetooth s'arrête).
+    // Revenir au cadran ferme l'application ouverte (Cadrans, AtorSpeed : le Bluetooth s'arrête, jeux, niveau).
     applis_fermer();
     lv_tileview_set_tile(s_tuiles, s_tuile_heure, LV_ANIM_OFF);
     lv_obj_remove_flag(s_racine, LV_OBJ_FLAG_HIDDEN);

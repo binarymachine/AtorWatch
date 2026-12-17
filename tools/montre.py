@@ -154,6 +154,11 @@ def main():
                 mots = texte.split()
                 n = int(mots[2]) if len(mots) > 2 and mots[2].isdigit() else 10
                 attente = 1.5 + 0.12 * n
+            elif texte.startswith("jeu trace"):
+                # une mesure toutes les 10 ms
+                mots = texte.split()
+                n = int(mots[2]) if len(mots) > 2 and mots[2].isdigit() else 0
+                attente = 2.0 + 0.012 * n
             print(commande(s, texte, attente))
     finally:
         s.close()

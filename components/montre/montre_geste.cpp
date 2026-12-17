@@ -45,6 +45,16 @@
  *   geste registres             registres 00h à 3Fh (lecture seule)
  *   geste ecrire <reg> <val>    écrit un registre (hexadécimal), pour les essais
  *
+ * Mode jeu (jeux et niveau à bulle), écran allumé seulement. Fonctions AJOUTÉES,
+ * celles du réveil par le geste sont inchangées (elles oublient seulement le mode jeu) :
+ *  - CTRL1 = 40h : horloge en marche, sorties INT inactives (aucune interruption) ;
+ *  - réveil par le mouvement retiré (CAL1 = 0 et commande CTRL9 = 08h, comme passer_en_mesure) ;
+ *  - CTRL2 = 1Ch : accéléromètre ±4 g (8192 par g), 128 Hz basse consommation ; CTRL7 = 01h.
+ * geste_capteur_fin_jeu() arrête le capteur (couper_capteur) s'il est toujours en mode jeu : c'est
+ * l'état attendu écran allumé (montre_veille.cpp l'arrête au rallumage). À l'extinction suivante, la
+ * veille voit le capteur arrêté et, dans le réglage « Geste du poignet », le réarme comme avant
+ * (geste_capteur_armer, qui réécrit toute la configuration).
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "montre_geste.hpp"
@@ -88,16 +98,19 @@ constexpr uint8_t CTRL1_INT2_EN = 0x10;
 constexpr uint8_t CTRL1_INT1_EN = 0x08;
 constexpr uint8_t CTRL1_ARRET = 0x01;      // horloge interne arrêtée
 constexpr uint8_t CTRL2_2G_21HZ_BASSE_CONSO = 0x0D;
+constexpr uint8_t CTRL2_4G_128HZ_BASSE_CONSO = 0x1C;   // mode jeu
 constexpr uint8_t CTRL8_POIGNEE_STATUSINT = 0x80;
 constexpr uint8_t CMD_ACK = 0x00;
 constexpr uint8_t CMD_WOM = 0x08;
 constexpr uint8_t WOM_MESURES_IGNOREES = 4;   // CAL1_H bits 5-0 : mesures ignorées après l'armement
 constexpr int32_t LSB_PAR_G = 16384;          // ±2 g
+constexpr int32_t LSB_PAR_G_4G = 8192;        // ±4 g (mode jeu)
 
 i2c_master_dev_handle_t s_dev = nullptr;
 SemaphoreHandle_t s_verrou = nullptr;
 std::atomic<bool> s_actif{false};
 std::atomic<bool> s_mesure{false};            // Réveil par le mouvement retiré, mesures sorties
+std::atomic<bool> s_jeu{false};               // Mode jeu (±4 g, 128 Hz, aucune interruption)
 std::atomic<int> s_broche{1};                 // sortie INT1 (schéma : INT1 sur GPIO21)
 std::atomic<bool> s_hiberner{true};
 
@@ -273,7 +286,7 @@ void couper_capteur()
     lire(R_STATUS1);
 }
 
-bool lire_mesure(int32_t c[3])
+bool lire_mesure(int32_t c[3], int32_t lsb_par_g = LSB_PAR_G)
 {
     uint8_t reg = R_AX_L;
     uint8_t d[6] = {};
@@ -282,9 +295,39 @@ bool lire_mesure(int32_t c[3])
     }
     for (int i = 0; i < 3; ++i) {
         const int16_t brut = static_cast<int16_t>(static_cast<uint16_t>(d[2 * i]) | (static_cast<uint16_t>(d[2 * i + 1]) << 8));
-        c[i] = static_cast<int32_t>(brut) * 1000 / LSB_PAR_G;
+        c[i] = static_cast<int32_t>(brut) * 1000 / lsb_par_g;
     }
     return true;
+}
+
+// Mode jeu (verrou pris) : accéléromètre seul ±4 g à 128 Hz, sans réveil par le mouvement
+// ni interruption. Attend la première mesure.
+esp_err_t passer_en_jeu()
+{
+    if (lire(R_WHO_AM_I) != 0x05) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t err = ecrire(R_CTRL7, 0x00);                                  // tout coupé avant de régler
+    if (err == ESP_OK) err = ecrire(R_CTRL1, CTRL1_ADDR_AI);                // horloge en marche, INT inactives
+    vTaskDelay(pdMS_TO_TICKS(2));                                         // horloge interne relancée
+    if (err == ESP_OK) err = ecrire(R_CTRL8, CTRL8_POIGNEE_STATUSINT);      // poignée de main de CTRL9
+    if (err == ESP_OK) err = ecrire(R_CAL1_L, 0x00);                        // seuil 0 : réveil par le mouvement retiré
+    if (err == ESP_OK) err = ecrire(R_CAL1_H, 0x00);
+    if (err == ESP_OK) err = commande_ctrl9(CMD_WOM);
+    if (err == ESP_OK) err = ecrire(R_CTRL2, CTRL2_4G_128HZ_BASSE_CONSO);
+    if (err == ESP_OK) err = ecrire(R_CTRL7, 0x01);                       // accéléromètre seul
+    lire(R_STATUS1);
+    if (err != ESP_OK) {
+        return err;
+    }
+    for (int i = 0; i < 20; ++i) {   // première mesure : 8 ms à 128 Hz
+        const int s = lire(R_STATUS0);
+        if (s >= 0 && (s & 0x01) != 0) {
+            return ESP_OK;
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    return ESP_ERR_TIMEOUT;
 }
 
 void afficher_reglages()
@@ -308,6 +351,7 @@ bool geste_capteur_armer()
     const esp_err_t err = armer_capteur();
     s_actif.store(err == ESP_OK);
     s_mesure.store(false);
+    s_jeu.store(false);              // configuration du jeu remplacée
     rendre();
     if (err == ESP_OK) {
         ESP_LOGI(TAG, "Capteur de mouvement en marche (accéléromètre seul, 21 Hz basse consommation, réveil "
@@ -326,6 +370,7 @@ void geste_capteur_couper()
     }
     const bool etait = s_actif.exchange(false);
     s_mesure.store(false);
+    s_jeu.store(false);              // mode jeu fini
     couper_capteur();
     rendre();
     if (etait) {
@@ -381,6 +426,70 @@ int geste_capteur_statut()
     const int v = lire(R_STATUS1);
     rendre();
     return v;
+}
+
+// Mode jeu (voir l'en-tête). Refusé écran éteint ou capteur armé pour le réveil (c'est
+// alors la veille qui s'en sert) : le réveil par le geste n'est jamais dérangé.
+bool geste_capteur_mode_jeu()
+{
+    if (s_jeu.load()) {
+        return true;
+    }
+    if (!prendre()) {
+        return false;
+    }
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (veille_ecran_allume() && !s_actif.load()) {
+        err = passer_en_jeu();
+        s_jeu.store(err == ESP_OK);
+        if (err != ESP_OK) {
+            couper_capteur();        // à moitié réglé : arrêté, comme écran allumé
+        }
+    }
+    rendre();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Capteur de mouvement en mode jeu (accéléromètre seul, ±4 g, 128 Hz, sans réveil par le mouvement)");
+    } else {
+        ESP_LOGW(TAG, "Capteur de mouvement : mode jeu refusé : %s", esp_err_to_name(err));
+    }
+    return err == ESP_OK;
+}
+
+bool geste_capteur_en_jeu()
+{
+    return s_jeu.load();
+}
+
+bool geste_capteur_lire_jeu(int32_t capteur_mg[3])
+{
+    if (!s_jeu.load() || !prendre()) {
+        return false;
+    }
+    // Relu sous le verrou : la veille a pu reprendre le capteur entre-temps.
+    const bool ok = s_jeu.load() && lire_mesure(capteur_mg, LSB_PAR_G_4G);
+    rendre();
+    return ok;
+}
+
+void geste_capteur_fin_jeu()
+{
+    if (!prendre()) {
+        return;
+    }
+    // Seulement s'il est encore en mode jeu : si la veille l'a réarmé pour le réveil entre-temps
+    // (geste_capteur_armer remet s_jeu à faux), on n'y touche pas.
+    const bool etait = s_jeu.exchange(false);
+    if (etait) {
+        // Cadence et échelle d'origine remises avant l'arrêt : les registres retrouvent leurs valeurs d'avant le jeu
+        // (CTRL2 = 0Dh). Sans effet sur un capteur arrêté, mais « geste registres » redevient identique.
+        ecrire(R_CTRL7, 0x00);
+        ecrire(R_CTRL2, CTRL2_2G_21HZ_BASSE_CONSO);
+        couper_capteur();
+    }
+    rendre();
+    if (etait) {
+        ESP_LOGI(TAG, "Capteur de mouvement rendu (mode jeu fini : arrêté)");
+    }
 }
 
 geste::Seuils geste_seuils()

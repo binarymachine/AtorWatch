@@ -32,6 +32,15 @@ bool geste_capteur_mode_mesure();
 bool geste_capteur_en_mesure();
 // Une mesure de l'accélération (mg, axes du capteur). Faux si illisible ou capteur arrêté.
 bool geste_capteur_lire(int32_t capteur_mg[3]);
+// Mode jeu (jeux et niveau à bulle), écran allumé seulement : accéléromètre seul ±4 g à 128 Hz,
+// sans réveil par le mouvement. Faux si l'écran est éteint, si le capteur est armé pour le réveil
+// ou s'il ne répond pas. geste_capteur_armer() et geste_capteur_couper() mettent fin au mode jeu.
+bool geste_capteur_mode_jeu();
+bool geste_capteur_en_jeu();
+// Une mesure en mode jeu (mg, axes du capteur, échelle ±4 g). Faux hors du mode jeu ou si illisible.
+bool geste_capteur_lire_jeu(int32_t capteur_mg[3]);
+// Fin du mode jeu : capteur arrêté (état attendu écran allumé), seulement s'il est encore en mode jeu.
+void geste_capteur_fin_jeu();
 // STATUS1 du capteur (lu : efface l'indication de mouvement) ; -1 si illisible.
 int geste_capteur_statut();
 // Réglages (NVS « montre » / « geste_reg ») : seuils de la décision et axes.

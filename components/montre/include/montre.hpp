@@ -80,7 +80,7 @@ bool cadran_detail_visible();                 // 0 = heure ; -1 = cadran caché 
 
 /* --- Application Cadrans (montre_applis.cpp) --- */
 esp_brookesia::systems::phone::App *appli_cadrans();
-void applis_fermer();                       // ferme Cadrans ou AtorSpeed s'ils sont ouverts (verrou LVGL)
+void applis_fermer();                       // ferme Cadrans, AtorSpeed, Un petit bond, le Niveau, le Casse-briques ou la Course s'ils sont ouverts (verrou LVGL)
 const void *appli_active();                 // application Brookesia ouverte (nullptr = aucune)
 
 /* --- AtorSpeed (montre_atorspeed.cpp : écran ; montre_obd.cpp : module OBD) --- */
@@ -144,6 +144,36 @@ bool atorspeed_simuler_trou(uint32_t ms, bool muet);
 void atorspeed_toucher();                   // comme un toucher de l'écran (seuil +250)
 void atorspeed_regler(int seuil, int maximum); // -1 = inchangé ; gardé en NVS
 void atorspeed_etat(char *texte, size_t taille);
+
+/* --- « Un petit bond », course à obstacles (montre_jeu.cpp ; règles : jeu_course.cpp) --- */
+esp_brookesia::systems::phone::App *appli_jeu();
+bool jeu_ouvert();
+bool jeu_fermer_si_ouvert();                // sous le verrou LVGL
+void jeu_lancer();                          // ouvre le jeu (outil USB), sous le verrou LVGL
+void jeu_commande(const char *arg);         // outil USB : « jeu … »
+
+/* --- Niveau à bulle (montre_niveau.cpp ; calcul : niveau_calcul.cpp) --- */
+esp_brookesia::systems::phone::App *appli_niveau();
+bool niveau_ouvert();
+bool niveau_fermer_si_ouvert();             // sous le verrou LVGL
+void niveau_lancer();                       // ouvre le niveau (outil USB), sous le verrou LVGL
+void niveau_commande(const char *arg);      // outil USB : « niveau … »
+
+/* --- Casse-briques (montre_briques.cpp ; règles : casse_briques.cpp ; inclinaison :
+ *     inclinaison_jeu.cpp) --- */
+esp_brookesia::systems::phone::App *appli_briques();
+bool briques_ouvert();
+bool briques_fermer_si_ouvert();            // sous le verrou LVGL
+void briques_lancer();                      // ouvre le casse-briques (outil USB), sous le verrou LVGL
+void briques_commande(const char *arg);     // outil USB : « briques … »
+
+/* --- Course en voiture (Clio II) (montre_course.cpp ; règles : course_auto.cpp ;
+ *     inclinaison : inclinaison_jeu.cpp) --- */
+esp_brookesia::systems::phone::App *appli_course();
+bool course_ouvert();
+bool course_fermer_si_ouvert();             // sous le verrou LVGL
+void course_lancer();                       // ouvre la course (outil USB), sous le verrou LVGL
+void course_commande(const char *arg);      // outil USB : « course … »
 
 /* --- Veille (montre_veille.cpp) --- */
 void veille_demarrer(lv_display_t *display);

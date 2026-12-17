@@ -31,6 +31,25 @@
  *                     statistiques des veilles légères ; tâches et temps de calcul
  *   eco [broches|rails|tactile 0|1|defaut]  Économies écran éteint, une par une
  *   cycles [n] | te   N cycles éteindre / rallumer vérifiés ; signal TE de l'écran
+ *   ouvrir jeu        ouvre « Un petit bond » (course à obstacles)
+ *   jeu [etat]|seuil <mg>|trace <n>|sauter|demo 1|0|record 0   « Un petit bond » (montre_jeu.cpp)
+ *   ouvrir niveau     ouvre le niveau à bulle
+ *   niveau [etat]|calibrer|etape|calibrer 0|zero|zero 0|trace <n>   niveau à bulle
+ *                     (montre_niveau.cpp) : calibrer = calibrage guidé de la position en cours,
+ *                     etape = ce que fait un appui pendant le calibrage (relevé 1 ou 2), calibrer 0 =
+ *                     oublier tous les calibrages, zero = zéro relatif / mesure absolue (pas gardé)
+ *   ouvrir briques    ouvre le casse-briques
+ *   briques [etat]|demo 1|0|course <degrés>|inverse 1|0|lancer|record 0|trace <n>
+ *                     casse-briques (montre_briques.cpp) : course = écart d'inclinaison au neutre qui
+ *                     envoie la raquette au bord (6 à 45°, gardée), inverse = sens retourné (gardé),
+ *                     lancer = comme un appui, trace = n lignes toutes les 100 ms (angle, neutre,
+ *                     commande, raquette)
+ *   ouvrir course     ouvre la course en voiture
+ *   course [etat]|demo 1|0|inclinaison <degrés>|inverse 1|0|lancer|record 0|trace <n>
+ *                     course en voiture (montre_course.cpp) : inclinaison = écart au neutre qui envoie
+ *                     la Clio au bord de la route (6 à 45°, gardée), inverse = sens retourné (gardé),
+ *                     lancer = comme un appui, demo = pilote automatique, trace = n lignes toutes les
+ *                     100 ms (angle, neutre, commande, position de la Clio)
  * Un autre composant peut ajouter ses commandes (debug_ajouter_commande).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -517,7 +536,7 @@ void executer(char *ligne)
             printf("%s %s\n", s_ajoutees[i].nom, s_ajoutees[i].aide);
         }
         printf("Commandes : etat, capture, style noir|lcd, page heure|applis, batterie, eteindre, allumer, "
-               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed, atorspeed info|regime <n>|reel|etat <nom>|reel|trou <ms> [muet]|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [tapoter|poignet|bouton], geste [etat|lire [n]|simuler oui|non|deja|seuils ...|axes a,b,c|broche 1|2|hiberner 0|1], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
+               "garder 1|0, aldo2 1|0, essai_ls <secondes>, pmu, heure <secondes depuis 1970>, heure_decaler <s> (essai), simuler_batterie <pourcent>|-1, ouvrir cadrans|atorspeed|jeu|niveau|briques|course, jeu [etat]|seuil <mg>|trace <n>|sauter|demo 1|0|record 0, niveau [etat]|calibrer|etape|calibrer 0|zero|zero 0|trace <n>, briques [etat]|demo 1|0|course <degres>|inverse 1|0|lancer|record 0|trace <n>, course [etat]|demo 1|0|inclinaison <degres>|inverse 1|0|lancer|record 0|trace <n>, atorspeed info|regime <n>|reel|etat <nom>|reel|trou <ms> [muet]|toucher|seuil <n>|max <n>|defaut|amplitude <n>|oublier|filtre <texte>|aucun, toucher x y [ms], glisser gauche|droite|x0 y0 x1 y1, reveil [tapoter|poignet|bouton], geste [etat|lire [n]|simuler oui|non|deja|seuils ...|axes a,b,c|broche 1|2|hiberner 0|1], contact <ms> [<pause> <ms>...], contact_glisse <ms> <dx>, batterie_journal, batterie_hist, pm, veille, sommeil [marche [<min>]|<min>|arret] (essai), essai_profond <s> [ls], wifi_jour [0|1|maintenant], diag, taches, eco [broches|rails|tactile 0|1|defaut], cycles [n], te, redemarrer\n");
     } else if (est("etat")) {
         etat();
     } else if (est("capture")) {
@@ -774,6 +793,48 @@ void executer(char *ligne)
         printf("OK simuler_batterie %d\n", pct);
     } else if (est("atorspeed") && arg != nullptr) {
         atorspeed_commande(arg);
+    } else if (est("jeu")) {
+        // « Un petit bond » (montre_jeu.cpp).
+        jeu_commande(arg != nullptr ? arg : "");
+    } else if (est("ouvrir") && arg_est("jeu")) {
+        // Page des applications puis ouverture directe (sans toucher l'icône : sa place
+        // dépend de la grille des applications).
+        avec_lvgl([] { cadran_page(1); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        avec_lvgl([] { jeu_lancer(); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        printf("%s\n", jeu_ouvert() ? "OK ouvrir jeu" : "ERREUR ouvrir jeu : pas ouvert");
+    } else if (est("niveau")) {
+        // Niveau à bulle et son calibrage (montre_niveau.cpp).
+        niveau_commande(arg != nullptr ? arg : "");
+    } else if (est("ouvrir") && arg_est("niveau")) {
+        // Comme « ouvrir jeu » (ouverture directe, sans toucher l'icône).
+        avec_lvgl([] { cadran_page(1); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        avec_lvgl([] { niveau_lancer(); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        printf("%s\n", niveau_ouvert() ? "OK ouvrir niveau" : "ERREUR ouvrir niveau : pas ouvert");
+    } else if (est("briques")) {
+        // Casse-briques (montre_briques.cpp).
+        briques_commande(arg != nullptr ? arg : "");
+    } else if (est("ouvrir") && arg_est("briques")) {
+        // Comme « ouvrir jeu » (ouverture directe, sans toucher l'icône).
+        avec_lvgl([] { cadran_page(1); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        avec_lvgl([] { briques_lancer(); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        printf("%s\n", briques_ouvert() ? "OK ouvrir briques" : "ERREUR ouvrir briques : pas ouvert");
+    } else if (est("course")) {
+        // Course en voiture (montre_course.cpp).
+        course_commande(arg != nullptr ? arg : "");
+    } else if (est("ouvrir") && arg_est("course")) {
+        // Comme « ouvrir jeu » (ouverture directe, sans toucher l'icône : elle est sur la
+        // seconde page des applications).
+        avec_lvgl([] { cadran_page(1); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        avec_lvgl([] { course_lancer(); });
+        vTaskDelay(pdMS_TO_TICKS(300));
+        printf("%s\n", course_ouvert() ? "OK ouvrir course" : "ERREUR ouvrir course : pas ouvert");
     } else if (est("ouvrir") && (arg_est("cadrans") || arg_est("atorspeed"))) {
         // Toucher virtuel sur l'icône (page des applications)
         avec_lvgl([] { cadran_page(1); });

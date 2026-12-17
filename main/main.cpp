@@ -276,7 +276,7 @@ extern "C" void app_main(void)
         // empêchait toute veille légère du processeur).
         bsp_audio_sommeil();
     }
-    // Capteur de mouvement arrêté (rien ne s'en sert).
+    // Capteur de mouvement arrêté (repris écran éteint par le geste du poignet, écran allumé par les jeux).
     bsp_imu_sommeil();
 
     // Wi-Fi initialization and the large SPIFFS font read must not run under
@@ -316,7 +316,7 @@ extern "C" void app_main(void)
     }
 
     update_startup_screen("Loading apps...", 65);
-    // Trois applications seulement : Réglages, Cadrans et AtorSpeed.
+    // Sept applications : Réglages, Cadrans, AtorSpeed, Un petit bond, Niveau, Casse-briques et Course.
     // Les applications de démonstration Waveshare sont retirées
     // de la compilation (EXCLUDE_COMPONENTS dans CMakeLists.txt).
     ESP_UTILS_CHECK_FALSE_EXIT(
@@ -331,6 +331,27 @@ extern "C" void app_main(void)
     ESP_UTILS_CHECK_FALSE_EXIT(
         install_app(phone, montre::appli_atorspeed(), "AtorSpeed"),
         "Install AtorSpeed failed"
+    );
+    // « Un petit bond » : course à obstacles (coup de poignet pour sauter).
+    ESP_UTILS_CHECK_FALSE_EXIT(
+        install_app(phone, montre::appli_jeu(), "Un petit bond"),
+        "Install Un petit bond failed"
+    );
+    // Niveau à bulle (montre à plat ou sur la tranche).
+    ESP_UTILS_CHECK_FALSE_EXIT(
+        install_app(phone, montre::appli_niveau(), "Niveau"),
+        "Install Niveau failed"
+    );
+    // Casse-briques (raquette commandée en penchant le poignet).
+    ESP_UTILS_CHECK_FALSE_EXIT(
+        install_app(phone, montre::appli_briques(), "Casse-briques"),
+        "Install Casse-briques failed"
+    );
+    // Course en voiture (Clio II, changement de voie en penchant le poignet). 7e application :
+    // la page des applications (3 × 2) est pleine, Brookesia en ouvre une seconde (balayer vers la gauche).
+    ESP_UTILS_CHECK_FALSE_EXIT(
+        install_app(phone, montre::appli_course(), "Course"),
+        "Install Course failed"
     );
 
     {

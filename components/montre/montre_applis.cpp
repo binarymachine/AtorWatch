@@ -120,6 +120,10 @@ void applis_fermer()
         s_cadrans->fermer();
     }
     atorspeed_fermer_si_ouvert();
+    jeu_fermer_si_ouvert();         // Un petit bond
+    niveau_fermer_si_ouvert();      // Niveau
+    briques_fermer_si_ouvert();     // Casse-briques
+    course_fermer_si_ouvert();      // Course
 }
 
 } // namespace montre

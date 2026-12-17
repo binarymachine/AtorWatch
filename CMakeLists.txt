@@ -17,7 +17,7 @@ set(EXCLUDE_COMPONENTS
 )
 
 # Version du programme (description de l'image, « esptool image_info », commande « etat »).
-set(PROJECT_VER "3.0")
+set(PROJECT_VER "3.1")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(esp32-s3-touch-amoled-2-06-brookesia)
