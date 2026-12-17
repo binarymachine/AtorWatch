@@ -38,16 +38,17 @@ gauche dans le menu).
 
 - **Un petit bond** : un astronaute court sur la Lune ; des rochers et des cristaux arrivent par la droite.
   Un **coup de poignet** vers le haut le fait sauter (toucher l'écran aussi). La course accélère ; le score
-  est la distance parcourue, le record est gardé. Sur la montre, le jeu tourne à **56 à 58 images par
-  seconde** (mesuré le 17/12/2026).
+  est la distance parcourue, le record est gardé. Sur la montre, le jeu tourne à **55 à 58 images par
+  seconde** (mesuré le 17/12/2026, la montre jouant seule).
 - **Casse-briques** : la raquette suit l'**inclinaison gauche-droite** de la montre ; un coup de poignet (ou
   un toucher) lance la balle. Le milieu de la raquette est la façon dont on tient le poignet au moment du
   lancer. Trois vies ; à chaque niveau une autre disposition de briques et une balle plus rapide (jusqu'au niveau 7). Glisser le
-  doigt sur l'écran déplace aussi la raquette.
+  doigt sur l'écran déplace aussi la raquette. Mesuré de la même façon : 62 images par seconde.
 - **Course** : une Clio II grise, vue de derrière, sur une route de trois voies. On **penche le poignet**
   pour changer de voie et doubler les autres voitures ; un coup de poignet (ou un toucher) donne le départ.
   La vitesse part de 80 km/h et monte jusqu'à 240 km/h. Score : un point tous les 10 m, voitures doublées
   comptées, record gardé. Toucher la moitié gauche ou droite de l'écran fait aussi changer de voie.
+  Mesuré de la même façon : 51 à 53 images par seconde.
 - **Niveau** : montre posée **à plat**, une bulle sur deux axes et les deux pentes en degrés ; posée **sur
   la tranche**, une barre, sa bulle et l'angle en grands chiffres. Vert quand c'est de niveau (±0,5°).
   Le capteur de la montre n'est pas tout à fait parallèle au boîtier : chaque position (à plat et chacun des
@@ -132,9 +133,9 @@ Le menu des applications a sept icônes : **Settings** (réglages), **Cadrans**,
 bond**, **Niveau**, **Casse-briques** et, sur la seconde page, **Course** (les jeux et le niveau : voir
 « Version 3.1 »).
 
-<p align="center"><img src="captures/menu.png" width="200" alt="Menu de la version 3.0, à trois icônes"></p>
+<p align="center"><img src="captures/menu.png" width="200" alt="Première page du menu : six des sept icônes"></p>
 
-*Capture du menu de la version 3.0, avant les jeux.*
+*Première page du menu ; Course est sur la seconde.*
 
 ### Cadrans
 
