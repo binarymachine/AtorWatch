@@ -1,8 +1,9 @@
 # AtorWatch
 
 Programme pour la montre **Waveshare ESP32-S3-Touch-AMOLED-2.06** : sept cadrans, un menu simple en
-français, un réveil de l'écran au choix (tapoter deux fois, geste du poignet ou bouton seulement) et
-**AtorSpeed**, un compte-tours qui lit le régime du moteur directement sur un module OBD Bluetooth.
+français, un réveil de l'écran au choix (tapoter deux fois, geste du poignet ou bouton seulement),
+**AtorSpeed**, un compte-tours qui lit le régime du moteur directement sur un module OBD Bluetooth, et,
+depuis la version 3.1, trois jeux joués avec le poignet et un niveau à bulle.
 
 <p align="center">
   <img src="photos/montre-sur-la-table.jpg" width="30%" alt="La montre sur la table, cadran Classique">
@@ -16,12 +17,50 @@ français, un réveil de l'écran au choix (tapoter deux fois, geste du poignet 
 
 Le dossier [`firmware/`](firmware/) contient le programme déjà compilé, prêt à installer avec esptool
 (Python, `pip install esptool`, un câble USB) : voir [`firmware/LISEZMOI.md`](firmware/LISEZMOI.md).
-Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **3.0** (06/12/2026) : voir
-« Version 3.0 » juste en dessous.
+Pour la Waveshare ESP32-S3-Touch-AMOLED-2.06 seulement. Version **3.1** (17/12/2026) : voir
+« Version 3.1 » juste en dessous.
 
-Versions précédentes : **2.1** (03/12/2026) : sommeil profond corrigé, économies écran éteint en plus,
+Versions précédentes : **3.0** (06/12/2026) : réglage « Réveil » (tapoter deux fois, geste du poignet ou
+bouton seulement), plus de sommeil profond automatique, heure remise sur l'horloge RTC au rallumage (détail
+dans « Version 3.0 » plus bas). **2.1** (03/12/2026) : sommeil profond corrigé, économies écran éteint en plus,
 historique de la batterie gardé pendant le sommeil profond. **2.0** : batterie qui tient enfin écran éteint,
 réveil par double appui du premier coup, cadrans sur fond noir.
+
+## Version 3.1
+
+Quatre applications de plus : trois jeux commandés avec le poignet et un niveau à bulle. Le menu a
+maintenant sept icônes : les six premières sur la première page, **Course** sur la seconde (glisser vers la
+gauche dans le menu).
+
+| Un petit bond | Casse-briques | Course | Niveau |
+|:---:|:---:|:---:|:---:|
+| <img src="captures/un-petit-bond.png" width="160"> | <img src="captures/casse-briques.png" width="160"> | <img src="captures/course.png" width="160"> | <img src="captures/niveau.png" width="160"> |
+
+- **Un petit bond** : un astronaute court sur la Lune ; des rochers et des cristaux arrivent par la droite.
+  Un **coup de poignet** vers le haut le fait sauter (toucher l'écran aussi). La course accélère ; le score
+  est la distance parcourue, le record est gardé. Sur la montre, le jeu tourne à **56 à 58 images par
+  seconde** (mesuré le 17/12/2026).
+- **Casse-briques** : la raquette suit l'**inclinaison gauche-droite** de la montre ; un coup de poignet (ou
+  un toucher) lance la balle. Le milieu de la raquette est la façon dont on tient le poignet au moment du
+  lancer. Trois vies ; à chaque niveau une autre disposition de briques et une balle plus rapide (jusqu'au niveau 7). Glisser le
+  doigt sur l'écran déplace aussi la raquette.
+- **Course** : une Clio II grise, vue de derrière, sur une route de trois voies. On **penche le poignet**
+  pour changer de voie et doubler les autres voitures ; un coup de poignet (ou un toucher) donne le départ.
+  La vitesse part de 80 km/h et monte jusqu'à 240 km/h. Score : un point tous les 10 m, voitures doublées
+  comptées, record gardé. Toucher la moitié gauche ou droite de l'écran fait aussi changer de voie.
+- **Niveau** : montre posée **à plat**, une bulle sur deux axes et les deux pentes en degrés ; posée **sur
+  la tranche**, une barre, sa bulle et l'angle en grands chiffres. Vert quand c'est de niveau (±0,5°).
+  Le capteur de la montre n'est pas tout à fait parallèle au boîtier : chaque position (à plat et chacun des
+  quatre bords) se **calibre** une fois, guidé à l'écran (poser, toucher, faire un demi-tour sur place,
+  toucher). Ensuite, un toucher court met le « zéro ici » (pas gardé), un appui d'une seconde refait le
+  calibrage de la position.
+
+Dans les trois jeux : le coup de poignet est détecté à partir de **300 mg** par défaut (réglable par l'outil
+USB, `jeu seuil <mg>`) ; l'écran reste allumé pendant la partie ; après 60 s sans jouer (3 min sans
+mouvement pour le niveau), la montre revient au cadran ; **BOOT** ramène au cadran ; aucun son, aucun
+vibreur. Pendant un jeu ou le niveau, le capteur de mouvement passe dans un mode à part (accéléromètre seul, ±4 g,
+128 mesures par seconde) ; il est rendu à la fermeture, et le réveil par le geste du poignet n'est pas
+dérangé.
 
 ## Version 3.0
 
@@ -89,9 +128,13 @@ AtorWatch est présenté sur [steve-colinet.fr/projets/atorwatch](https://steve-
 
 ## Les applications
 
-Le menu des applications n'a que trois icônes : **Settings** (réglages), **Cadrans** et **AtorSpeed**.
+Le menu des applications a sept icônes : **Settings** (réglages), **Cadrans**, **AtorSpeed**, **Un petit
+bond**, **Niveau**, **Casse-briques** et, sur la seconde page, **Course** (les jeux et le niveau : voir
+« Version 3.1 »).
 
-<p align="center"><img src="captures/menu.png" width="200" alt="Menu à trois icônes"></p>
+<p align="center"><img src="captures/menu.png" width="200" alt="Menu de la version 3.0, à trois icônes"></p>
+
+*Capture du menu de la version 3.0, avant les jeux.*
 
 ### Cadrans
 
@@ -257,7 +300,7 @@ La première compilation télécharge les composants déclarés dans les fichier
 (registre d'Espressif, Internet nécessaire) dans `managed_components/` et écrit `dependencies.lock` ;
 ces fichiers, comme `build/` et `sdkconfig`, sont créés sur place et ne sont pas dans le dépôt. Compter quelques minutes.
 À la fin : `Project build complete`, et le programme
-`build/esp32-s3-touch-amoled-2-06-brookesia.bin` (environ 3,5 Mo, pour une partition de 8 Mo).
+`build/esp32-s3-touch-amoled-2-06-brookesia.bin` (environ 4,3 Mo, pour une partition de 8 Mo).
 
 Versions des composants avec lesquelles la compilation a été vérifiée : LVGL 9.5.0, esp_lvgl_port 2.9.2,
 esp_lcd_sh8601 2.0.0, esp_lcd_touch_ft5x06 1.1.1, pcf85063a 2.1.0, xpowerslib 0.3.3, esp_codec_dev 1.5.11,
@@ -337,7 +380,8 @@ sh tools/montre.sh suite "ouvrir atorspeed" pause=2 capture=x.png "page heure"  
 sh tools/montre.sh aide                       # liste des commandes
 ```
 
-Autres commandes : `simuler_batterie <0-100>|-1`, `ouvrir cadrans|atorspeed`, `redemarrer` ;
+Autres commandes : `simuler_batterie <0-100>|-1`, `ouvrir cadrans|atorspeed|jeu|niveau|briques|course`,
+`redemarrer` ;
 pour AtorSpeed : `atorspeed info` (lectures par seconde, seuil, maximum, bips, trames manquées),
 `atorspeed regime <n>|reel` (régime simulé), `atorspeed trou <ms> [muet]` (trames manquées simulées pendant
 `atorspeed regime`), `atorspeed toucher`, `atorspeed seuil <n>`, `atorspeed max <n>`,
@@ -380,8 +424,27 @@ relevé, mg), `x` (penché sur le côté au plus), `z` (écran vers le haut), `n
 capteur, mg). Commandes d'essai du capteur : `geste registres` (lecture seule), `geste ecrire <reg> <val>`,
 `geste broche 1|2`, `geste hiberner 0|1`.
 
+Jeux et niveau à bulle :
+
+```sh
+sh tools/montre.sh "ouvrir jeu"               # ouvre Un petit bond (aussi : ouvrir briques, ouvrir course, ouvrir niveau)
+sh tools/montre.sh jeu                        # état : partie, score, record, seuil, sauts vus, images par seconde
+sh tools/montre.sh "jeu seuil 300"            # seuil du coup de poignet (150 à 3000 mg), gardé ; sert aux trois jeux
+sh tools/montre.sh "jeu trace 200"            # 200 mesures à 100 Hz pour régler le seuil
+sh tools/montre.sh "briques inverse 1"        # sens de la raquette retourné (gardé) ; « briques course 18 » : degrés pour aller au bord
+sh tools/montre.sh "course inverse 1"         # sens de la Clio retourné (gardé) ; « course inclinaison 18 » : degrés pour aller au bord
+sh tools/montre.sh "course demo 1"            # la montre joue seule (aussi « jeu demo 1 », « briques demo 1 ») ; le record ne change pas
+sh tools/montre.sh "niveau calibrer"          # calibrage guidé de la position en cours (« niveau calibrer 0 » : tout oublier)
+```
+
+Autres commandes des jeux : `jeu sauter`, `jeu record 0`, `briques lancer|record 0|trace <n>`,
+`course lancer|record 0|trace <n>`, `niveau etape|zero|zero 0|trace <n>`. La commande `aide` les liste.
+
 Essais sans la montre : `sh tests/test_reveil_batterie.sh` (double appui, pourcentage selon la tension) et
-`sh tests/test_geste_trames.sh` (geste du poignet, trames manquées d'AtorSpeed, relecture du code).
+`sh tests/test_geste_trames.sh` (geste du poignet, trames manquées d'AtorSpeed, relecture du code) ; pour les
+jeux et le niveau : `sh tests/test_jeu_course.sh` (Un petit bond et détecteur du coup de poignet),
+`sh tests/test_casse_briques.sh` (casse-briques et commande par l'inclinaison), `sh tests/test_course_auto.sh`
+(Course), `sh tests/test_niveau.sh` et `sh tests/test_niveau_calibrage.sh` (niveau à bulle et son calibrage).
 
 Le doigt virtuel agit comme un vrai doigt : ne pas s'en servir pendant que quelqu'un utilise la montre.
 `atorspeed regime` au-dessus du seuil fait biper la montre : baisser d'abord le volume avec
@@ -406,16 +469,28 @@ le droit d'utiliser le Bluetooth (Réglages Système › Confidentialité › Bl
 ### Autres outils
 
 - `tools/dseg_vers_lvgl.py` : convertit une police TTF en police C pour LVGL 9 (il faut Pillow).
-- `tools/png_vers_lvgl.py` : convertit une image PNG en image C pour LVGL (icônes du menu).
+- `tools/png_vers_lvgl.py` : convertit une image PNG en image C pour LVGL (icônes du menu, images des jeux ;
+  taille carrée ou `LxH`).
+- `tools/jeu_images.sh` et `tools/course_images.sh` : reconvertissent en C les images de Un petit bond et de
+  Course (`components/montre/images/src/`). Ces images sont fournies telles quelles : l'astronaute, les
+  obstacles et l'icône de Un petit bond sont des dessins faits par programme, les voitures de Course des vues
+  d'un modèle 3D de Clio II dessiné par l'auteur ; le programme de dessin et le modèle 3D ne sont pas dans ce
+  dépôt.
+- `tools/jeu_decor.py` (la Terre du décor), `tools/briques_images.py` et `tools/niveau_images.py` (icônes du
+  casse-briques et du niveau, grande police de l'angle du niveau) dessinent leurs images eux-mêmes (Pillow).
+- `tools/jeu_apercu.py <dossier>` : aperçu sur l'ordinateur de l'écran de Un petit bond, à partir des
+  positions et couleurs lues dans `montre_jeu.cpp`.
 
 ## Où est quoi
 
-- `main/main.cpp` : démarrage, installation des trois applications, cadran, veille, outil USB.
+- `main/main.cpp` : démarrage, installation des sept applications, cadran, veille, outil USB.
 - `components/montre/` : cadrans (`montre_cadran.cpp`, `montre_faces.cpp`), heure (`montre_temps.cpp`),
   veille et réveil (`montre_veille.cpp`, `reveil_ecran.cpp`), geste du poignet (`montre_geste.cpp` pour le
   capteur, `geste_poignet.cpp` pour la décision), application Cadrans (`montre_applis.cpp`), AtorSpeed
-  (`montre_atorspeed.cpp`, `montre_obd.cpp`, `suivi_trames.cpp`), outil USB (`montre_debug.cpp`), polices
-  (`fonts/`) et icônes (`images/`).
+  (`montre_atorspeed.cpp`, `montre_obd.cpp`, `suivi_trames.cpp`), jeux et niveau (écran : `montre_jeu.cpp`,
+  `montre_briques.cpp`, `montre_course.cpp`, `montre_niveau.cpp` ; règles et calculs, sans ESP-IDF, essayés
+  sur l'ordinateur : `jeu_course.cpp`, `casse_briques.cpp`, `course_auto.cpp`, `inclinaison_jeu.cpp`,
+  `niveau_calcul.cpp`), outil USB (`montre_debug.cpp`), polices (`fonts/`) et images (`images/`).
 - `components/system_status/` : batterie, tension, USB, recharge 200 / 400 mA.
 - `components/Settings/` : réglages (pages Display et Power).
 - `components/waveshare__esp32_s3_touch_amoled_2_06/` : composant de la carte, avec la veille de l'écran.
@@ -462,7 +537,10 @@ dans la table `STYLES` (`montre_cadran.cpp`) et une fonction `construire_…` da
 - Le fuseau horaire est celui de Paris, écrit dans le programme (`montre_temps.cpp`).
 - Les réglages d'origine de Waveshare restent en anglais ; seuls les réglages ajoutés sont en français.
 - Le doigt virtuel de l'outil USB ne fait pas défiler les pages du menu (le lanceur lit ses gestes sur l'écran
-  tactile réel).
+  tactile réel) ; `ouvrir course` ouvre Course directement.
+- **Jeux et niveau** : le sens de l'inclinaison et le seuil du coup de poignet ont été réglés sur une seule
+  montre (`briques inverse`, `course inverse`, `jeu seuil` pour les changer). Les calibrages du niveau sont
+  propres à chaque montre.
 - Les applications de démonstration de Waveshare (lecteur de musique, galerie, assistant vocal…) ne sont pas
   dans ce dépôt.
 

@@ -12,10 +12,15 @@ d'origine de Waveshare.
 
 Polices DSEG7 et DSEG14 Classic (chiffres à 7 et 14 segments) : Copyright (c) 2020 keshikan,
 licence SIL Open Font License 1.1 (components/montre/fonts/DSEG-LICENSE.txt).
-Police Montserrat : licence SIL Open Font License 1.1 (components/montre/fonts/Montserrat-OFL.txt).
+Police Montserrat : licence SIL Open Font License 1.1 (components/montre/fonts/Montserrat-OFL.txt),
+y compris montserrat_niv_72.c (grands chiffres du niveau à bulle, tirés de Montserrat-Medium.ttf).
 
 Modifications de Steve Colinet (2026), sous licence Apache 2.0 : cadrans de la montre, heure Internet
 et horloge RTC, veille de l'écran et économies d'énergie, réveil par double appui ou par le geste du
-poignet, réglages en français, menu à trois applications, application Cadrans, application AtorSpeed
-(compte-tours par un module OBD Bluetooth basse consommation), outils USB et faux module OBD du Mac.
+poignet, réglages en français, menu à sept applications, application Cadrans, application AtorSpeed
+(compte-tours par un module OBD Bluetooth basse consommation), jeux « Un petit bond », « Casse-briques »
+et « Course », niveau à bulle, outils USB et faux module OBD du Mac.
+Images des jeux (components/montre/images/src/) : dessins faits par programme, et vues des voitures de
+« Course » calculées depuis un modèle 3D de Clio II dessiné par Steve Colinet (le modèle lui-même
+n'est pas dans ce dépôt).
 Les applications de démonstration Waveshare et l'assistant vocal Xiaozhi sont retirés de ce dépôt.
